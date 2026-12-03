@@ -29,7 +29,14 @@ global:
         userSearchFilter: "(uid={0})"
         groupBaseDn: ""
         groupSearchFilter: "(member={0})"
+        # A user signs in with the e-mail held in this attribute.
         mailAttribute: "mail"
+        # Attribute holding the login name (Active Directory: sAMAccountName).
+        usernameAttribute: "uid"
+        # How groups are recognised under groupBaseDn, for role mapping (Active Directory: group / member).
+        groupAttribute: "objectClass"
+        groupAttributeValue: "groupOfNames"
+        groupMemberAttribute: "member"
         lookupType: "SEARCH"   # SEARCH | BIND
         startTls: false
         isSsl: false

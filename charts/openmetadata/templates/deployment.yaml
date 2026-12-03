@@ -226,9 +226,9 @@ spec:
 
             # ── LDAP bind credentials ───────────────────────────────────────
             {{- if $useLdap }}
-            - name: AUTHENTICATION_LDAP_BIND_DN
+            - name: AUTHENTICATION_LOOKUP_ADMIN_DN
               value: {{ .Values.global.security.auth.ldap.bindDn | quote }}
-            - name: AUTHENTICATION_LDAP_BIND_PASSWORD
+            - name: AUTHENTICATION_LOOKUP_ADMIN_PWD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "openmetadata.authSecretName" . }}

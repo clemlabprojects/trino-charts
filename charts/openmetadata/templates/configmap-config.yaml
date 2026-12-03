@@ -47,16 +47,21 @@ data:
   OIDC_CALLBACK: {{ .Values.openmetadata.config.authentication.callbackUrl | quote }}
   {{- else if eq .Values.global.security.auth.mode "ldap" }}
   {{- $ldap := .Values.global.security.auth.ldap }}
+  # The names are the ones conf/openmetadata.yaml reads for authenticationConfiguration.ldapConfiguration.
+  # The server looks a user up by e-mail (the mail attribute) under the user base DN, then binds as that
+  # user; it knows neither a search filter nor STARTTLS, so those two chart values are not passed on.
   AUTHENTICATION_LDAP_HOST: {{ $ldap.host | quote }}
   AUTHENTICATION_LDAP_PORT: {{ $ldap.port | toString | quote }}
-  AUTHENTICATION_LDAP_USER_BASEDN: {{ $ldap.userBaseDn | quote }}
-  AUTHENTICATION_LDAP_USER_SEARCH_FILTER: {{ $ldap.userSearchFilter | quote }}
-  AUTHENTICATION_LDAP_GROUP_BASEDN: {{ $ldap.groupBaseDn | quote }}
-  AUTHENTICATION_LDAP_GROUP_SEARCH_FILTER: {{ $ldap.groupSearchFilter | quote }}
-  AUTHENTICATION_LDAP_MAIL_ATTRIBUTE: {{ $ldap.mailAttribute | default "mail" | quote }}
-  AUTHENTICATION_LOOKUP_TYPE: {{ $ldap.lookupType | default "SEARCH" | quote }}
-  AUTHENTICATION_LDAP_USE_START_TLS: {{ $ldap.startTls | toString | quote }}
-  AUTHENTICATION_LDAP_IS_SSL: {{ $ldap.isSsl | toString | quote }}
+  AUTHENTICATION_USER_LOOKUP_BASEDN: {{ $ldap.userBaseDn | quote }}
+  AUTHENTICATION_GROUP_LOOKUP_BASEDN: {{ $ldap.groupBaseDn | quote }}
+  AUTHENTICATION_USER_MAIL_ATTR: {{ $ldap.mailAttribute | default "mail" | quote }}
+  AUTHENTICATION_USER_NAME_ATTR: {{ $ldap.usernameAttribute | default "uid" | quote }}
+  # Substituted as it is into a YAML file: a bare * would be read as an alias, hence the inner quotes.
+  AUTHENTICATION_USER_ALL_ATTR: {{ printf "%q" ($ldap.allAttribute | default "*") | quote }}
+  AUTHENTICATION_USER_GROUP_ATTR: {{ $ldap.groupAttribute | default "objectClass" | quote }}
+  AUTHENTICATION_USER_GROUP_ATTR_VALUE: {{ $ldap.groupAttributeValue | default "groupOfNames" | quote }}
+  AUTHENTICATION_USER_GROUP_MEMBER_ATTR: {{ $ldap.groupMemberAttribute | default "member" | quote }}
+  AUTHENTICATION_LDAP_SSL_ENABLED: {{ $ldap.isSsl | toString | quote }}
   {{- end }}
 
   # ── Authorization ────────────────────────────────────────────────────────────
