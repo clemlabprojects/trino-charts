@@ -790,21 +790,23 @@ dependencies:
       # SPN realm ("krbtgt/<svc>.SVC.CLUSTER.LOCAL not found") and failing every Kerberos
       # ingestion. A dir mount (not subPath) + KRB5_CONFIG keeps non-kerberized installs
       # starting: if the ConfigMap is absent the dir is empty and krb5 falls back to the
-      # image default. NB the ConfigMap name tracks the Helm release (<release>-krb5-conf);
-      # this default matches the "openmetadata" release set by the KDPS wizard.
+      # image default. The ConfigMap and the truststore Secret below are the ones the release
+      # uses (global.security.kerberos.configMapName, global.security.tls.truststoreSecret, else
+      # <release>-krb5-conf and <release>-truststore): the Airflow chart renders these volumes as
+      # templates, so the names follow the release whatever it is called.
       - name: KRB5_CONFIG
         value: /etc/krb5-conf-d/krb5.conf
     volumes:
       - name: cluster-ca
         secret:
-          secretName: openmetadata-truststore
+          secretName: '{{ default (printf "%s-truststore" .Release.Name) (((.Values.global).security).tls).truststoreSecret }}'
           optional: true
           items:
             - key: ca.crt
               path: ca.crt
       - name: krb5-conf
         configMap:
-          name: openmetadata-krb5-conf
+          name: '{{ default (printf "%s-krb5-conf" .Release.Name) (((.Values.global).security).kerberos).configMapName }}'
           optional: true
           items:
             - key: krb5.conf
