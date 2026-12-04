@@ -295,7 +295,7 @@ tagSync:
   image:
     registry: ""                    # falls back to global.imageRegistry
     repository: kdps-tag-projector
-    tag: "0.1.1"
+    tag: "0.2.1"
     pullPolicy: IfNotPresent
   schedule: "*/5 * * * *"           # cadence; piggybacks on Atlas->tagsync's own period
   runOnInstall: true                # also run once at install/upgrade for immediate population
@@ -303,6 +303,12 @@ tagSync:
   defaultCatalog: hive              # Trino catalog every source is projected to when catalogMap is empty
   catalogMap: {}                    # {sourceServiceName: trinoCatalog}: only the sources it names are projected
   dryRun: false
+  # From image 0.2.0 the Trino service mirrors its sources: a tag is projected with its attributes and removed
+  # when the source no longer has it. Only the tags the projector wrote (attribute kdps.source=projector) are
+  # removed. Tags an earlier image wrote, without that attribute, are rewritten with it when the source still has
+  # them; those the source no longer has stay for ever unless this is true, which treats every tag of the
+  # projected catalogs as the projector's. Leave it false on a platform whose TagSync tags Trino itself.
+  adoptUnmarked: false
   ranger:
     url: ""                         # Ranger admin URL; KDPS resolves from the context
     existingSecret: ""              # Secret with the tag-write account (reuse the tagsync account)

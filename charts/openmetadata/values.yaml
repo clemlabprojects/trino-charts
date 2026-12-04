@@ -499,7 +499,7 @@ tagSync:
   image:
     registry: ""                    # falls back to global.imageRegistry
     repository: kdps-tag-projector
-    tag: "0.2.0"
+    tag: "0.2.1"
     pullPolicy: IfNotPresent
   schedule: "*/5 * * * *"
   # "name": the tag's own name, as Ranger TagSync's OpenMetadata source does (PII.Sensitive -> Sensitive).

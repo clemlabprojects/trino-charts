@@ -25,6 +25,8 @@ containers:
         value: {{ .Values.tagSync.catalogMap | toJson | quote }}
       - name: DRY_RUN
         value: {{ .Values.tagSync.dryRun | quote }}
+      - name: ADOPT_UNMARKED
+        value: {{ .Values.tagSync.adoptUnmarked | default false | quote }}
       - name: RANGER_USER
         valueFrom:
           secretKeyRef:
