@@ -1,0 +1,90 @@
+{{- /*
+KDPS OpenMetadata tag push. Writes the tags set on tables and columns in OpenMetadata into the Ranger tag
+store, on the platform's Hive service, through Ranger Admin's tag REST interface.
+
+For a platform whose Ranger TagSync cannot read OpenMetadata (a Cloudera cluster: its TagSync has no
+OpenMetadata source and KDPS cannot add one). On an ODP cluster Ranger TagSync reads OpenMetadata itself
+(ranger.tagSync above) and this job is not wanted: KDPS turns tagSync.enabled on for a CDP context only.
+*/ -}}
+{{- define "openmetadata.tagPush.podSpec" -}}
+restartPolicy: Never
+automountServiceAccountToken: false
+{{- with (include "openmetadata.imagePullSecrets" .) }}
+imagePullSecrets:
+  {{- . | nindent 2 }}
+{{- end }}
+containers:
+  - name: tag-push
+    image: {{ include "openmetadata.resolveImage" (dict "root" . "image" .Values.tagSync.image) }}
+    imagePullPolicy: {{ .Values.tagSync.image.pullPolicy }}
+    command: ["python3", "/opt/kdps/om_tags.py"]
+    env:
+      - name: OM_URL
+        value: {{ default (printf "http://%s:%v/api" (include "openmetadata.fullname" .) .Values.service.port) .Values.tagSync.openmetadata.url | quote }}
+      - name: OM_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: {{ default (printf "%s-tagsync-om-token" (include "openmetadata.fullname" .)) .Values.tagSync.openmetadata.tokenSecretName }}
+            key: {{ .Values.tagSync.openmetadata.tokenSecretKey }}
+            # Written by KDPS once OpenMetadata is installed and its bot exists: until then the job has nothing to do.
+            optional: true
+      - name: OM_SERVICES
+        value: {{ join "," .Values.tagSync.openmetadata.services | quote }}
+      - name: OM_SERVICE_TYPES
+        value: {{ join "," .Values.tagSync.openmetadata.serviceTypes | quote }}
+      - name: TAG_NAME
+        value: {{ .Values.tagSync.tagName | quote }}
+      - name: DRY_RUN
+        value: {{ .Values.tagSync.dryRun | quote }}
+      - name: RANGER_URL
+        value: {{ required "tagSync.ranger.url is required (KDPS resolves it from the context)" .Values.tagSync.ranger.url | quote }}
+      - name: RANGER_SERVICE
+        value: {{ required "tagSync.ranger.hiveService is required (the platform's Ranger service of type hive)" .Values.tagSync.ranger.hiveService | quote }}
+      - name: RANGER_USER
+        valueFrom:
+          secretKeyRef:
+            name: {{ required "tagSync.ranger.existingSecret is required" .Values.tagSync.ranger.existingSecret }}
+            key: {{ .Values.tagSync.ranger.userKey }}
+      - name: RANGER_PW
+        valueFrom:
+          secretKeyRef:
+            name: {{ .Values.tagSync.ranger.existingSecret }}
+            key: {{ .Values.tagSync.ranger.passwordKey }}
+    resources: {{- toYaml .Values.tagSync.resources | nindent 6 }}
+    securityContext:
+      allowPrivilegeEscalation: false
+      runAsNonRoot: true
+      capabilities: { drop: [ALL] }
+      seccompProfile: { type: RuntimeDefault }
+{{- end -}}
+{{- define "openmetadata.tagPush.labels" -}}
+helm.sh/chart: {{ include "openmetadata.chart" . }}
+{{- /* Its own name: the server's Service must never select these pods. */}}
+app.kubernetes.io/name: {{ include "openmetadata.name" . }}-tag-push
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: tag-push
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+app.kubernetes.io/part-of: openmetadata
+{{- end -}}
+{{- if .Values.tagSync.enabled }}
+{{- $ts := .Values.tagSync }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "openmetadata.fullname" . }}-tag-push
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "openmetadata.tagPush.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $ts.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels: {{- include "openmetadata.tagPush.labels" . | nindent 12 }}
+        spec:
+          {{- include "openmetadata.tagPush.podSpec" . | nindent 10 }}
+{{- end }}

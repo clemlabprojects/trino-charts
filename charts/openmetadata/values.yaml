@@ -482,6 +482,48 @@ ranger:
     # Set by Ambari helm_values_property after KDPS creates/registers the CM.
     configMapName: ""
 
+# -----------------------------------------------------------------------------
+# Direct push of OpenMetadata tags to Ranger (KDPS, CDP contexts)
+#
+# A CronJob that reads the tags set on tables and columns in OpenMetadata and writes them into the
+# Ranger tag store, on the platform's Hive service, through Ranger Admin's tag REST interface. It is
+# for a platform whose Ranger TagSync cannot read OpenMetadata: the TagSync of a Cloudera cluster has
+# no OpenMetadata source. On an ODP cluster use ranger.tagSync above instead (Ranger TagSync reads
+# OpenMetadata itself) and leave this off; KDPS turns it on for a CDP context only.
+#
+# Only the tags this job wrote (attribute kdps.source=openmetadata) are replaced or removed; the tags
+# another source put on the same table (Atlas, through the cluster's TagSync) are kept.
+# -----------------------------------------------------------------------------
+tagSync:
+  enabled: false
+  image:
+    registry: ""                    # falls back to global.imageRegistry
+    repository: kdps-tag-projector
+    tag: "0.2.0"
+    pullPolicy: IfNotPresent
+  schedule: "*/5 * * * *"
+  # "name": the tag's own name, as Ranger TagSync's OpenMetadata source does (PII.Sensitive -> Sensitive).
+  # "fqn": the full name (PII.Sensitive).
+  tagName: name
+  dryRun: false
+  openmetadata:
+    url: ""                         # default: the release's own Service, http://<fullname>:<service.port>/api
+    # Secret holding the JWT of the ingestion bot. Default <fullname>-tagsync-om-token, which KDPS
+    # writes once OpenMetadata is installed. While it is missing the job ends without doing anything.
+    tokenSecretName: ""
+    tokenSecretKey: token
+    services: []                    # OpenMetadata database services to read; empty: every one of serviceTypes
+    serviceTypes: [Hive]
+  ranger:
+    url: ""                         # Ranger admin URL; KDPS resolves it from the context
+    hiveService: ""                 # Ranger service of type hive the tags are written on (cm_hive on CDP)
+    existingSecret: ""              # Secret with the account that imports tags; KDPS creates the release's own
+    userKey: user
+    passwordKey: password
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits:   { cpu: 250m, memory: 192Mi }
+
 # =============================================================================
 # openmetadata-dependencies sub-chart — Airflow-based ingestion runner.
 #
