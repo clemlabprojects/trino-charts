@@ -132,6 +132,13 @@ data:
     http-server.authentication.oauth2.additional-audiences=${ENV:OIDC_CLIENT_ID}
     {{- end }}
     http-server.authentication.oauth2.scopes={{ default "openid email profile" $oidcCfg.scopes }}
+    {{- /* On unless set to false: a value missing from older values files means on. */}}
+    {{- if not (eq (toString $oidcCfg.refreshTokens) "false") }}
+    http-server.authentication.oauth2.refresh-tokens=true
+    {{- with $oidcCfg.refreshTokensIssuedTokenTimeout }}
+    http-server.authentication.oauth2.refresh-tokens.issued-token.timeout={{ . }}
+    {{- end }}
+    {{- end }}
     {{- if $oidcCfg.userClaim }}
     http-server.authentication.oauth2.principal-field={{ $oidcCfg.userClaim }}
     {{- end }}

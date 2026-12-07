@@ -105,6 +105,16 @@ global:
         redirectUri: ""
         userClaim: "preferred_username"
         groupsClaim: "groups"
+        # Refresh tokens (http-server.authentication.oauth2.refresh-tokens). On: when the access token the
+        # identity provider issued expires, Trino renews it with the refresh token instead of sending the
+        # user through the sign-in again, so a long query, a client left open or the Web UI is not cut off
+        # at the access token's lifetime (5 minutes by default on Keycloak). The identity provider must
+        # return a refresh token for the scopes above; some need the offline_access scope added for that.
+        refreshTokens: true
+        # How long the token Trino issues to the client stays valid (Trino's default: 1h). Keep it at or
+        # under the refresh token's own lifetime at the identity provider (on Keycloak, the SSO session
+        # idle timeout). Empty: Trino's default.
+        refreshTokensIssuedTokenTimeout: ""
         # JWT authenticator, enabled ALONGSIDE OAUTH2 in oidc mode so programmatic clients
         # (e.g. Superset over the trino python client) can present a bearer service JWT and then
         # impersonate the end user. The interactive Web UI keeps using the OAUTH2 redirect flow.
