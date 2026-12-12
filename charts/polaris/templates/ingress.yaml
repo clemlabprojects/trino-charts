@@ -1,0 +1,120 @@
+{{- /* Exposure on one host: the server at /api, the MCP server at /mcp and the Console at / (its bundle loads its
+       files from the root of its host; Polaris itself only serves /api). With ingress.consoleHost the Console gets a
+       host of its own and the server takes / on the main one. Two Ingress objects share the host because the backend
+       protocol is set per Ingress: HTTPS for a server with internal HTTPS, HTTP for the MCP server and the Console.
+       On OpenShift with route.enabled, route.yaml emits Routes instead. */ -}}
+{{- if and .Values.ingress.enabled (ne (include "polaris.route.enabled" .) "true") -}}
+{{- $host := required "ingress.host is required when the ingress is on" (include "polaris.ingress.host" .) -}}
+{{- $https := .Values.server.https.enabled -}}
+{{- $secret := include "polaris.ingress.tlsSecret" . -}}
+{{- $consoleHost := include "polaris.ingress.consoleHost" . -}}
+{{- $consoleOwnHost := eq (include "polaris.ingress.consoleOwnHost" .) "true" -}}
+{{- $consoleSecret := include "polaris.ingress.consoleTlsSecret" . -}}
+{{- $serverAnnotations := dict -}}
+{{- range $k, $v := .Values.ingress.annotations }}{{- $_ := set $serverAnnotations $k $v -}}{{- end -}}
+{{- if and $https (not (hasKey $serverAnnotations "nginx.ingress.kubernetes.io/backend-protocol")) -}}
+{{- $_ := set $serverAnnotations "nginx.ingress.kubernetes.io/backend-protocol" "HTTPS" -}}
+{{- end -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "polaris.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  {{- with $serverAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if $secret }}
+  tls:
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ $secret }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: {{ include "polaris.ingress.serverPath" . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "polaris.fullname" . }}
+                port:
+                  number: {{ ternary .Values.server.https.port .Values.server.service.port $https }}
+{{- if or .Values.mcp.enabled .Values.console.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "polaris.fullname" . }}-apps
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps
+  {{- $appAnnotations := omit .Values.ingress.annotations "nginx.ingress.kubernetes.io/backend-protocol" }}
+  {{- with $appAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if or $secret (and $consoleOwnHost $consoleSecret) }}
+  tls:
+    {{- if $secret }}
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ $secret }}
+    {{- end }}
+    {{- if and .Values.console.enabled $consoleOwnHost $consoleSecret }}
+    - hosts:
+        - {{ $consoleHost | quote }}
+      secretName: {{ $consoleSecret }}
+    {{- end }}
+  {{- end }}
+  rules:
+    {{- if or .Values.mcp.enabled (and .Values.console.enabled (not $consoleOwnHost)) }}
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          {{- if .Values.mcp.enabled }}
+          - path: /mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "polaris.mcp.fullname" . }}
+                port:
+                  number: {{ .Values.mcp.service.port }}
+          {{- end }}
+          {{- if and .Values.console.enabled (not $consoleOwnHost) }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "polaris.console.fullname" . }}
+                port:
+                  number: {{ .Values.console.service.port }}
+          {{- end }}
+    {{- end }}
+    {{- if and .Values.console.enabled $consoleOwnHost }}
+    - host: {{ $consoleHost | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "polaris.console.fullname" . }}
+                port:
+                  number: {{ .Values.console.service.port }}
+    {{- end }}
+{{- end }}
+{{- end }}

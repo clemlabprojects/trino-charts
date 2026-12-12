@@ -1,0 +1,105 @@
+{{- /* OpenShift: Routes instead of the Ingress (ingress.enabled + route.enabled on a cluster with route.openshift.io/v1).
+       Server at /api, MCP at /mcp and Console at / on the ingress host (or the Console on ingress.consoleHost). Same certificate handling as the
+       Trino chart: the router reads the ingress TLS Secret itself where it can (externalCertificate), otherwise the
+       certificate is copied into the Route. */ -}}
+{{- if eq (include "polaris.route.enabled" .) "true" }}
+{{- $host := required "ingress.host is required when the ingress is on" (include "polaris.ingress.host" .) -}}
+{{- $secret := include "polaris.ingress.tlsSecret" . -}}
+{{- $consoleOwnHost := eq (include "polaris.ingress.consoleOwnHost" .) "true" -}}
+{{- $serverPath := include "polaris.ingress.serverPath" . -}}
+{{- $setting := toString .Values.route.tls.externalCertificate -}}
+{{- $externalSupported := ternary (semverCompare ">=1.32.0-0" .Capabilities.KubeVersion.Version) (eq $setting "true") (eq $setting "auto") -}}
+{{- $serverTermination := include "polaris.route.termination" . -}}
+{{- if and (eq $serverTermination "passthrough") (or .Values.mcp.enabled (and .Values.console.enabled (not $consoleOwnHost))) -}}
+{{- fail "The server Route would pass TLS through (internal HTTPS without a certificate for the Route: ingress.tls[0].secretName and the keystore Secret's ca.crt), which takes the whole host: the MCP server and the Console cannot share it. Give the Route a certificate, or turn mcp.enabled off and set ingress.consoleHost." -}}
+{{- end -}}
+{{- $routes := list (dict "name" (include "polaris.fullname" .) "host" $host "path" $serverPath "service" (include "polaris.fullname" .) "port" (ternary .Values.server.https.port .Values.server.service.port .Values.server.https.enabled) "termination" $serverTermination "secret" $secret) -}}
+{{- if .Values.mcp.enabled -}}
+{{- $routes = append $routes (dict "name" (include "polaris.mcp.fullname" .) "host" $host "path" "/mcp" "service" (include "polaris.mcp.fullname" .) "port" .Values.mcp.service.port "termination" "edge" "secret" $secret) -}}
+{{- end -}}
+{{- if .Values.console.enabled -}}
+{{- $routes = append $routes (dict "name" (include "polaris.console.fullname" .) "host" (include "polaris.ingress.consoleHost" .) "path" "/" "service" (include "polaris.console.fullname" .) "port" .Values.console.service.port "termination" "edge" "secret" (ternary (include "polaris.ingress.consoleTlsSecret" .) $secret $consoleOwnHost)) -}}
+{{- end -}}
+{{- $externalSecrets := list -}}
+{{- range $routes }}
+{{- $r := . }}
+{{- $external := and $r.secret $externalSupported (ne $r.termination "passthrough") }}
+{{- if $external }}{{- $externalSecrets = append $externalSecrets $r.secret }}{{- end }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $r.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" $ | nindent 4 }}
+  {{- with $.Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  host: {{ $r.host | quote }}
+  {{- if ne $r.termination "passthrough" }}
+  path: {{ $r.path | quote }}
+  {{- end }}
+  to:
+    kind: Service
+    name: {{ $r.service }}
+    weight: 100
+  port:
+    targetPort: {{ $r.port }}
+  tls:
+    termination: {{ $r.termination }}
+    insecureEdgeTerminationPolicy: Redirect
+    {{- if ne $r.termination "passthrough" }}
+    {{- if $external }}
+    externalCertificate:
+      name: {{ $r.secret }}
+    {{- else if $r.secret }}
+    {{- $sec := lookup "v1" "Secret" $.Release.Namespace $r.secret }}
+    {{- if $sec }}
+    certificate: |-
+      {{- index $sec.data "tls.crt" | b64dec | nindent 6 }}
+    key: |-
+      {{- index $sec.data "tls.key" | b64dec | nindent 6 }}
+    {{- end }}
+    {{- end }}
+    {{- if eq $r.termination "reencrypt" }}
+    destinationCACertificate: |-
+      {{- include "polaris.route.destinationCA" $ | nindent 6 }}
+    {{- end }}
+    {{- end }}
+  wildcardPolicy: None
+{{- end }}
+{{- if $externalSecrets }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "polaris.fullname" . }}-route-certificate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: {{ uniq $externalSecrets | toJson }}
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "polaris.fullname" . }}-route-certificate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "polaris.fullname" . }}-route-certificate
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.route.tls.routerServiceAccount.name }}
+    namespace: {{ .Values.route.tls.routerServiceAccount.namespace }}
+{{- end }}
+{{- end }}

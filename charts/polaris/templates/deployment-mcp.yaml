@@ -1,0 +1,114 @@
+{{- if .Values.mcp.enabled }}
+{{- $m := .Values.mcp -}}
+{{- $https := .Values.server.https -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "polaris.mcp.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: {{ $m.replicas }}
+  selector:
+    matchLabels:
+      {{- include "polaris.selectorLabels" (list . "mcp") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "polaris.selectorLabels" (list . "mcp") | nindent 8 }}
+      annotations:
+        checksum/secrets: {{ include (print $.Template.BasePath "/secrets.yaml") . | sha256sum }}
+        {{- with $m.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "polaris.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- include "polaris.imagePullSecrets" . | nindent 6 }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: mcp
+          image: {{ include "polaris.image" (list . $m.image) }}
+          imagePullPolicy: {{ $m.image.pullPolicy }}
+          env:
+            - name: POLARIS_BASE_URL
+              value: {{ printf "%s/" (include "polaris.server.internalUrl" .) | quote }}
+            - name: POLARIS_REALM_CONTEXT_HEADER_NAME
+              value: {{ .Values.realmHeader | quote }}
+            - name: POLARIS_MCP_PORT
+              value: "8000"
+            # Credentials for calls without a realm, and for each realm (a tool call naming a realm only reads
+            # POLARIS_REALM_<realm>_*). Polaris refuses a token request without a scope.
+            {{- $prefixes := list "POLARIS_" }}
+            {{- range .Values.realms }}{{ $prefixes = append $prefixes (printf "POLARIS_REALM_%s_" .) }}{{ end }}
+            {{- range $prefixes }}
+            - name: {{ . }}CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "polaris.mcpSecretName" $ }}
+                  key: client-id
+            - name: {{ . }}CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "polaris.mcpSecretName" $ }}
+                  key: client-secret
+            - name: {{ . }}TOKEN_SCOPE
+              value: PRINCIPAL_ROLE:ALL
+            {{- end }}
+            {{- if and $https.enabled $https.keystore.secretName }}
+            # The server's certificate is checked against the CA of its keystore Secret.
+            - name: SSL_CERT_FILE
+              value: /etc/polaris/server-ca/ca.crt
+            - name: REQUESTS_CA_BUNDLE
+              value: /etc/polaris/server-ca/ca.crt
+            {{- end }}
+            {{- with $m.extraEnv }}
+            {{- tpl (toYaml .) $ | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          {{- with $m.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if and $https.enabled $https.keystore.secretName }}
+          volumeMounts:
+            - name: server-ca
+              mountPath: /etc/polaris/server-ca
+              readOnly: true
+          {{- end }}
+      {{- if and $https.enabled $https.keystore.secretName }}
+      volumes:
+        {{- include "polaris.server.caVolume" . | nindent 8 }}
+      {{- end }}
+      {{- with $m.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

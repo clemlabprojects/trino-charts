@@ -1,0 +1,43 @@
+{{- /* PostgreSQL of the release, run by the CloudNativePG operator (persistence.cnpg.enabled). The operator creates the
+       database and its owner, the volume (one PVC per instance) and the Secret <name>-app with the owner's password.
+       keepOnUninstall leaves the cluster, and so its volume and data, in place when the release is uninstalled; a
+       release of the same name installed again in the namespace takes it over as it is. */ -}}
+{{- if and (eq .Values.persistence.type "relational-jdbc") .Values.persistence.cnpg.enabled }}
+{{- $c := .Values.persistence.cnpg -}}
+{{- $registry := trimSuffix "/" (default "registry.clemlab.com/clemlabprojects" .Values.global.imageRegistry) -}}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "polaris.cnpg.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+  {{- if $c.keepOnUninstall }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  instances: {{ $c.instances }}
+  imageName: {{ default (printf "%s/cnpg-postgresql:%s" $registry $c.imageTag) $c.imageName | quote }}
+  {{- $secrets := concat (default (list) .Values.global.imagePullSecrets) (default (list) .Values.imagePullSecrets) }}
+  {{- if $secrets }}
+  imagePullSecrets:
+    {{- range $secrets }}
+    - name: {{ ternary . (get (ternary (dict) . (kindIs "string" .)) "name") (kindIs "string" .) }}
+    {{- end }}
+  {{- end }}
+  bootstrap:
+    initdb:
+      database: {{ $c.database }}
+      owner: {{ $c.owner }}
+  storage:
+    size: {{ $c.storage.size }}
+    {{- with $c.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  {{- with $c.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

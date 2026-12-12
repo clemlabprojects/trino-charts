@@ -1,0 +1,24 @@
+Apache Polaris {{ .Chart.AppVersion }} is deployed in {{ .Release.Namespace }}.
+
+Iceberg REST catalog (in the cluster): {{ include "polaris.server.internalUrl" . }}/api/catalog
+{{- if .Values.ingress.enabled }}
+Iceberg REST catalog (outside):       https://{{ include "polaris.ingress.host" . }}/api/catalog
+{{- if .Values.mcp.enabled }}
+MCP server:                           https://{{ include "polaris.ingress.host" . }}/mcp
+{{- end }}
+{{- if .Values.console.enabled }}
+Console:                              https://{{ include "polaris.ingress.consoleHost" . }}/
+{{- end }}
+{{- end }}
+Realm{{ if gt (len .Values.realms) 1 }}s{{ end }}: {{ join ", " .Values.realms }} (header {{ .Values.realmHeader }})
+Authentication: {{ ternary "Polaris principals + OIDC tokens (mixed)" "Polaris principals (internal)" (eq (include "polaris.oidc.enabled" .) "true") }}
+Authorization:  {{ ternary (printf "Apache Ranger, service %s" (default "from the KDPS security file" .Values.ranger.serviceName)) "Polaris roles (internal)" (eq (include "polaris.ranger.enabled" .) "true") }}
+{{- if eq .Values.persistence.type "in-memory" }}
+
+WARNING: in-memory persistence. Catalogs, principals and grants are lost whenever the server restarts.
+{{- end }}
+
+The root principal's credentials are in the Secret {{ include "polaris.rootSecretName" . }} (keys client-id, client-secret).
+{{- if .Values.defaultCatalog.enabled }}
+The catalog "{{ .Values.defaultCatalog.name }}" ({{ .Values.defaultCatalog.baseLocation }}) is created by the Job {{ include "polaris.fullname" . }}-default-catalog.
+{{- end }}

@@ -1,0 +1,390 @@
+# Default values for the Clemlab Apache Polaris chart.
+#
+# Three components, each with its own image built by the ODP pipeline from the Polaris packages of the
+# same ODP build (so a KDPS-installed Polaris runs exactly the binaries of an ODP cluster):
+#   - server   (polaris):          Iceberg REST catalog + management API, ports 8181 (API) / 8182 (health)
+#   - console  (polaris-console):  the web Console, served by nginx on 8080
+#   - mcp      (polaris-mcp):      the MCP server (streamable HTTP on /mcp), port 8000
+#
+# Values under global.security, accessControl, ranger, hadoopConf follow the same contract as the
+# Clemlab Trino chart: KDPS fills them from the platform context and the security profile.
+
+nameOverride: ""
+fullnameOverride: ""
+
+global:
+  imageRegistry: "registry.clemlab.com/clemlabprojects"
+  imagePullSecrets: []
+  security:
+    kerberos:
+      # On: the server pod is labelled for the KDPS keytab webhook (or mounts keytab.secretName when the
+      # keytab is pre-provisioned), mounts krb5.conf, and the embedded Ranger plugin logs in with the keytab.
+      enabled: false
+      injectionMode: WEBHOOK # WEBHOOK | PRE_PROVISIONED
+      realm: EXAMPLE.COM
+      configMapName: ""
+      key: krb5.conf
+      mountPath: /etc/krb5.conf
+      keytab:
+        mountPath: /etc/security/keytabs
+        secretDataKey: service.keytab
+        secretName: "" # pre-provisioned keytab Secret (PRE_PROVISIONED)
+    admissionWebhook:
+      injectKeytab:
+        enabled: true
+        needsKeytabLabelKey: security.clemlab.com/needs-keytab
+        serviceLabelKey: security.clemlab.com/service
+    # Sign-in mode of the KDPS security profile: none | ldap | ad | oidc.
+    # Polaris has no LDAP sign-in: ldap/ad (and none) keep Polaris' own principals (client id + secret).
+    # oidc: Polaris also accepts the identity provider's tokens (authentication type "mixed"), and the
+    # Console signs users in through the identity provider.
+    auth:
+      mode: none
+      existingSecret: ""
+      oidc:
+        issuerUrl: ""
+        clientId: ""
+        clientSecret: ""
+        secretRef:
+          name: ""
+          clientIdKey: client_id
+          clientSecretKey: client_secret
+        # Claim holding the user name, and claim + filter + mapping of the Polaris principal roles (as on an ODP
+        # cluster: realm roles polaris_<role> become the principal role <role>). Empty rolesClaim: Polaris' default.
+        userClaim: preferred_username
+        # Claim holding the user's groups (set by the KDPS security profile). Those matching rolesFilter become
+        # Polaris principal roles; rolesClaim names another claim for them.
+        groupsClaim: ""
+        rolesClaim: ""
+        rolesFilter: "^polaris_.+$"
+        rolesMapping:
+          regex: "^polaris_(.+)$"
+          replacement: "$1"
+    tls:
+      # Trust bundle for the outbound TLS connections of the server (identity provider, Ranger Admin,
+      # S3 endpoints) and the catalog job. Same keys as the Trino chart.
+      enabled: false
+      truststoreSecret: ""
+      truststoreKey: truststore.jks
+      truststorePasswordKey: truststore.password
+      mountPath: /etc/security/truststore/truststore.jks
+      truststore:
+        enabled: false
+        format: jks # jks | pem
+        pemKey: ca.crt
+
+image:
+  # Repository under global.imageRegistry (or a full reference when it contains a "/").
+  repository: polaris
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# OpenShift assigns the UID; elsewhere the images run as 10000 (server: polaris, gid 10001).
+podSecurityContext: {}
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+commonLabels: {}
+
+# ------------------------------------------------------------------------------------------------
+# Realms and the root principal
+# ------------------------------------------------------------------------------------------------
+realms:
+  - POLARIS
+# The Console (ODP 1.8.0 image) always sends Polaris-Realm: change it only without the Console.
+realmHeader: Polaris-Realm
+
+bootstrap:
+  # Create the database schema (relational-jdbc) and bootstrap the realms with the root principal,
+  # in an init container of the server. Both steps are idempotent.
+  enabled: true
+  # Root principal credentials. Empty clientSecret: generated once and kept in <fullname>-root.
+  clientId: root
+  clientSecret: ""
+  # Use an existing Secret instead (keys client-id, client-secret).
+  existingSecret: ""
+
+# ------------------------------------------------------------------------------------------------
+# Persistence
+# ------------------------------------------------------------------------------------------------
+persistence:
+  # relational-jdbc (PostgreSQL) for any real use; in-memory loses everything at each restart.
+  type: relational-jdbc
+  jdbc:
+    url: "" # jdbc:postgresql://host:5432/polaris
+    username: polaris
+    password: ""
+    # Existing Secret with the keys below instead of url/username/password.
+    existingSecret: ""
+    urlKey: jdbc-url
+    usernameKey: username
+    passwordKey: password
+  # A PostgreSQL cluster of its own, run by the CloudNativePG operator (which must be installed: KDPS installs it on
+  # Kubernetes, OpenShift takes it from OperatorHub). Replaces persistence.jdbc: the operator creates the database,
+  # its owner and the Secret <fullname>-db-app the server reads the credentials from.
+  cnpg:
+    enabled: false
+    instances: 1
+    # PostgreSQL image (a CloudNativePG operand image). Empty: <global.imageRegistry>/cnpg-postgresql:<imageTag>.
+    imageName: ""
+    imageTag: "17.7"
+    database: polaris
+    owner: polaris
+    storage:
+      size: 10Gi
+      storageClass: ""
+    # Keep the cluster, its volume and its data when the release is uninstalled: installing a release of the same
+    # name in the namespace again finds the database as it was (catalogs, principals, grants).
+    keepOnUninstall: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+
+# ------------------------------------------------------------------------------------------------
+# Server
+# ------------------------------------------------------------------------------------------------
+server:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+  # JVM options appended to the image's (JAVA_OPTS_APPEND).
+  javaOpts: ""
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  service:
+    type: ClusterIP
+    port: 8181
+    managementPort: 8182
+  # HTTPS on the server itself (KDPS "internal HTTPS"): a PKCS12 keystore from a Secret.
+  https:
+    enabled: false
+    port: 8443
+    keystore:
+      secretName: ""
+      key: keystore.p12
+      passwordSecretName: ""
+      passwordKey: truststore.password
+  # Kerberos principal of the server (the keytab comes from global.security.kerberos). KDPS sets it.
+  kerberos:
+    principal: ""
+  # Polaris features: polaris.features."<NAME>" = value (JSON for lists).
+  features: {}
+  # Extra application.properties entries; they win over everything the chart renders.
+  applicationProperties: {}
+  # Token broker: symmetric key shared by all replicas, generated once and kept in <fullname>-token-broker.
+  tokenBroker:
+    maxTokenGeneration: PT1H
+    existingSecret: "" # key: symmetric.key
+  cors:
+    # Origins allowed to call the API from a browser. The Console's own origin is added when the Console
+    # has an ingress host.
+    allowedOrigins: []
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  livenessProbe:
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  readinessProbe:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+
+# ------------------------------------------------------------------------------------------------
+# Authorization: Polaris' own roles (internal) or Apache Ranger (the Polaris plugin embedded in the server)
+# ------------------------------------------------------------------------------------------------
+accessControl:
+  type: internal # internal | ranger
+
+# Same contract as the Trino chart: KDPS creates the ConfigMaps (ranger-polaris-security.xml,
+# ranger-polaris-audit.xml, the policy manager SSL file) and Secrets; the server's init container turns them
+# into the polaris.authorization.ranger.* properties of the embedded plugin.
+ranger:
+  serviceName: ""
+  securityConfigMapName: ""
+  auditConfigMapName: ""
+  policymgrSslConfigMapName: ""
+  # Where the init container writes the policy manager SSL file (rebuilt from policymgrSslConfigMapName with the
+  # truststore and credential file paths of this pod).
+  policymgrssl_path: /etc/polaris/ranger/conf/ranger-policymgr-ssl.xml
+  policyCacheDir: /var/lib/polaris/ranger/policycache
+  pollIntervalMs: 30000
+  cred:
+    secretName: ""
+    providerPath: /etc/polaris/ranger/cred
+    providerFile: cred.jceks
+  admin:
+    ssl:
+      enabled: false
+      truststore:
+        secretName: ""
+        fileKey: truststore.jks
+        # Set by KDPS beside the truststore; the plugin reads the password from the credential file (ranger.cred).
+        passwordSecretName: ""
+        passwordKey: password
+        # Directory; the truststore is mounted there as truststore.jks.
+        mountPath: /etc/polaris/ranger/ssl
+  audit:
+    # Kerberos principal + keytab path the Solr audit writer logs in with (JAAS), set by KDPS when Kerberized.
+    kerberos:
+      principal: ""
+      keytab: ""
+  # Extra plugin properties, as polaris.authorization.ranger.<key> = value.
+  properties: {}
+
+# Hadoop client configuration (core-site.xml ...) for the Ranger plugin and Hive federation. Optional.
+hadoopConf:
+  enabled: false
+  configMapName: ""
+  mountPath: /etc/hadoop/conf
+
+# ------------------------------------------------------------------------------------------------
+# Default catalog (optional), created by a post-install / post-upgrade Job through the management API
+# ------------------------------------------------------------------------------------------------
+defaultCatalog:
+  enabled: false
+  name: lakehouse
+  # Ozone (through its S3 gateway) or any S3-compatible store.
+  baseLocation: "" # s3://bucket/warehouse
+  allowedLocations: [] # defaults to [baseLocation]
+  s3:
+    endpoint: "" # https://s3g.example.com:9879
+    region: us-east-1
+    pathStyleAccess: true
+    accessKey: ""
+    secretKey: ""
+    # Existing Secret with the keys below instead of accessKey/secretKey.
+    existingSecret: ""
+    accessKeyKey: access-key
+    secretKeyKey: secret-key
+  # Catalog role granted CATALOG_MANAGE_CONTENT and assigned to these principal roles (internal authorization).
+  grantToPrincipalRoles: []
+  job:
+    backoffLimit: 6
+    activeDeadlineSeconds: 900
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
+# ------------------------------------------------------------------------------------------------
+# Console
+# ------------------------------------------------------------------------------------------------
+console:
+  enabled: true
+  image:
+    repository: polaris-console
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+  service:
+    type: ClusterIP
+    port: 8080
+  # The API address the browser calls. Default: https://<ingress.host> when the ingress is on.
+  apiUrl: ""
+  # OIDC sign-in of the Console (public client with PKCE). Default: on when global.security.auth.mode=oidc.
+  oidc:
+    enabled: ""
+    issuerUrl: ""    # default: global.security.auth.oidc.issuerUrl
+    clientId: ""     # the Console's public client
+    # ...or the Secret holding it (KDPS registers the client and writes <release>-console-oidc-client)
+    secretRef:
+      name: ""
+      clientIdKey: client_id
+    redirectUri: ""  # default: https://<the Console's host>/
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ------------------------------------------------------------------------------------------------
+# MCP server
+# ------------------------------------------------------------------------------------------------
+mcp:
+  enabled: true
+  image:
+    repository: polaris-mcp
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  service:
+    type: ClusterIP
+    port: 8000
+  # The principal the MCP server calls Polaris with. Empty: the root principal.
+  credentials:
+    existingSecret: "" # keys client-id, client-secret
+  extraEnv: []
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ------------------------------------------------------------------------------------------------
+# Exposure: one Ingress, the server at / and the MCP server at /mcp on `host`, the Console on `consoleHost`
+# (the Console is built for the root path of its host). On OpenShift with route.enabled, Routes instead.
+# ------------------------------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # One host for the three components: the server at /api, the MCP server at /mcp, the Console at /.
+  # KDPS writes hosts[0].host and tls[0].secretName; host and tls.secretName are the short forms.
+  host: ""
+  hosts: []
+  # tls: [{secretName: polaris-tls, hosts: [polaris.example.com]}]   or   tls: {secretName: polaris-tls}
+  tls: []
+  # Optional host of its own for the Console (the server then takes / on the main host), and its certificate
+  # (default: the main one, which must then name both hosts).
+  consoleHost: ""
+  consoleTlsSecretName: ""
+
+route:
+  enabled: true
+  tls:
+    # The router reads the certificate from the ingress TLS Secret (no key copied into the Route) on
+    # OpenShift 4.19+ (auto), always (true) or never (false). Same behaviour as the Trino chart.
+    externalCertificate: auto
+    routerServiceAccount:
+      name: router
+      namespace: openshift-ingress
+    destinationCACertificate: ""

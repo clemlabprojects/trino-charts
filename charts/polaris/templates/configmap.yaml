@@ -1,0 +1,120 @@
+{{- $ranger := eq (include "polaris.ranger.enabled" .) "true" -}}
+{{- $oidc := eq (include "polaris.oidc.enabled" .) "true" -}}
+{{- $kerberos := eq (include "polaris.kerberos.enabled" .) "true" -}}
+{{- $props := dict -}}
+{{- $_ := set $props "polaris.realm-context.realms" (join "," .Values.realms) -}}
+{{- $_ = set $props "polaris.realm-context.header-name" .Values.realmHeader -}}
+{{- $_ = set $props "polaris.persistence.type" .Values.persistence.type -}}
+{{- /* The ODP build also logs to ./logs/polaris.log, not writable in the image: the pod logs to stdout only. */ -}}
+{{- $_ = set $props "quarkus.log.file.enabled" "false" -}}
+{{- /* Token broker: one symmetric key for every replica, so a token issued by one is accepted by all. */ -}}
+{{- $_ = set $props "polaris.authentication.token-broker.type" "symmetric-key" -}}
+{{- $_ = set $props "polaris.authentication.token-broker.symmetric-key.file" "/etc/polaris/token-broker/symmetric.key" -}}
+{{- $_ = set $props "polaris.authentication.token-broker.max-token-generation" .Values.server.tokenBroker.maxTokenGeneration -}}
+{{- if .Values.server.https.enabled -}}
+{{- $_ = set $props "quarkus.http.ssl-port" (toString .Values.server.https.port) -}}
+{{- $_ = set $props "quarkus.http.ssl.certificate.key-store-file" "/etc/polaris/https/keystore.p12" -}}
+{{- $_ = set $props "quarkus.http.ssl.certificate.key-store-file-type" "PKCS12" -}}
+{{- $_ = set $props "quarkus.http.insecure-requests" "disabled" -}}
+{{- end -}}
+{{- /* Sign-in. Polaris has no LDAP sign-in: only an OIDC security profile changes it. */ -}}
+{{- if $oidc -}}
+{{- $o := .Values.global.security.auth.oidc -}}
+{{- $_ = set $props "polaris.authentication.type" "mixed" -}}
+{{- $_ = set $props "quarkus.oidc.tenant-enabled" "true" -}}
+{{- $_ = set $props "quarkus.oidc.application-type" "service" -}}
+{{- $_ = set $props "quarkus.oidc.auth-server-url" (required "global.security.auth.oidc.issuerUrl is required with an OIDC security profile" $o.issuerUrl) -}}
+{{- $_ = set $props "quarkus.oidc.client-id" (include "polaris.oidc.clientId" .) -}}
+{{- if $o.userClaim -}}
+{{- $_ = set $props "polaris.oidc.principal-mapper.name-claim-path" $o.userClaim -}}
+{{- end -}}
+{{- with (default $o.groupsClaim $o.rolesClaim) -}}
+{{- $_ = set $props "polaris.oidc.principal-roles-mapper.roles-claim-path" . -}}
+{{- end -}}
+{{- if $o.rolesFilter -}}
+{{- $_ = set $props "polaris.oidc.principal-roles-mapper.filter" $o.rolesFilter -}}
+{{- end -}}
+{{- if $o.rolesMapping.regex -}}
+{{- $_ = set $props "polaris.oidc.principal-roles-mapper.mappings[0].regex" $o.rolesMapping.regex -}}
+{{- $_ = set $props "polaris.oidc.principal-roles-mapper.mappings[0].replacement" (default "$1" $o.rolesMapping.replacement) -}}
+{{- end -}}
+{{- /* External principals (the token's roles go straight to the authorizer) need Ranger: Polaris refuses them with
+       its own authorizer. With internal authorization a signed-in user maps to the Polaris principal of the same name. */ -}}
+{{- $_ = set $props "polaris.authentication.credential-mode" (ternary "external" "internal" $ranger) -}}
+{{- else -}}
+{{- $_ = set $props "polaris.authentication.type" "internal" -}}
+{{- $_ = set $props "quarkus.oidc.tenant-enabled" "false" -}}
+{{- end -}}
+{{- $origins := include "polaris.cors.origins" . -}}
+{{- if $origins -}}
+{{- $_ = set $props "quarkus.http.cors.origins" $origins -}}
+{{- end -}}
+{{- /* Ranger: the static part. The init container adds what comes from KDPS' Ranger files (policy manager URL,
+       audit destinations ...). */ -}}
+{{- if $ranger -}}
+{{- $_ = set $props "polaris.authorization.type" "ranger" -}}
+{{- $_ = set $props "polaris.authorization.ranger.authz.default.policy.source.impl" "org.apache.ranger.admin.client.RangerAdminRESTClient" -}}
+{{- $_ = set $props "polaris.authorization.ranger.authz.default.policy.pollIntervalMs" (toString .Values.ranger.pollIntervalMs) -}}
+{{- $_ = set $props "polaris.authorization.ranger.authz.default.policy.cache.dir" .Values.ranger.policyCacheDir -}}
+{{- if and $kerberos .Values.server.kerberos.principal -}}
+{{- /* Upstream Polaris does no Kerberos login: the embedded plugin logs in itself (RANGER-5116) and talks to
+       Ranger Admin with SPNEGO. */ -}}
+{{- $_ = set $props "polaris.authorization.ranger.authz.default.ugi.initialize" "true" -}}
+{{- $_ = set $props "polaris.authorization.ranger.authz.default.ugi.login.type" "keytab" -}}
+{{- $_ = set $props "polaris.authorization.ranger.authz.default.ugi.keytab.principal" .Values.server.kerberos.principal -}}
+{{- $_ = set $props "polaris.authorization.ranger.authz.default.ugi.keytab.file" (include "polaris.keytabPath" .) -}}
+{{- $_ = set $props "polaris.authorization.ranger.authz.default.forceSecureEndpointAccess" "true" -}}
+{{- end -}}
+{{- else -}}
+{{- $_ = set $props "polaris.authorization.type" "internal" -}}
+{{- end -}}
+{{- range $k, $v := .Values.server.features -}}
+{{- $_ = set $props (printf "polaris.features.%q" $k) (ternary $v (toJson $v) (kindIs "string" $v)) -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "polaris.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+data:
+  # Rendered by the chart; the init container appends the Ranger properties, then the overrides below.
+  application.properties: |
+    {{- range $k := keys $props | sortAlpha }}
+    {{ $k }}={{ index $props $k | toString | replace "\\" "\\\\" }}
+    {{- end }}
+  overrides.properties: |
+    {{- range $k, $v := .Values.ranger.properties }}
+    polaris.authorization.ranger.{{ $k }}={{ $v | toString | replace "\\" "\\\\" }}
+    {{- end }}
+    {{- range $k, $v := .Values.server.applicationProperties }}
+    {{ $k }}={{ $v | toString | replace "\\" "\\\\" }}
+    {{- end }}
+  {{- if and $ranger .Values.ranger.audit.kerberos.principal .Values.ranger.audit.kerberos.keytab }}
+  # Kerberos login of the Ranger Solr audit writer: Java reads com.sun.security.jgss.krb5.initiate when a thread has
+  # no identity of its own, ZooKeeper reads Client.
+  ranger-audit-jaas.conf: |
+    com.sun.security.jgss.krb5.initiate {
+      com.sun.security.auth.module.Krb5LoginModule required
+      useKeyTab=true storeKey=true doNotPrompt=true
+      keyTab={{ .Values.ranger.audit.kerberos.keytab | quote }}
+      principal={{ .Values.ranger.audit.kerberos.principal | quote }};
+    };
+    Client {
+      com.sun.security.auth.module.Krb5LoginModule required
+      useKeyTab=true storeKey=true doNotPrompt=true
+      keyTab={{ .Values.ranger.audit.kerberos.keytab | quote }}
+      principal={{ .Values.ranger.audit.kerberos.principal | quote }};
+    };
+  {{- end }}
+  prepare-config.sh: |
+    {{- .Files.Get "files/prepare-config.sh" | nindent 4 }}
+  bootstrap.sh: |
+    {{- .Files.Get "files/bootstrap.sh" | nindent 4 }}
+  PolarisJdbcSqlRunner.java: |
+    {{- .Files.Get "files/PolarisJdbcSqlRunner.java" | nindent 4 }}
+  {{- if .Values.defaultCatalog.enabled }}
+  create-catalog.py: |
+    {{- .Files.Get "files/create-catalog.py" | nindent 4 }}
+  {{- end }}

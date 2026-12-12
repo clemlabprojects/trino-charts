@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "polaris.fullname" . }}-test-connection
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- include "polaris.imagePullSecrets" . | nindent 2 }}
+  containers:
+    - name: health
+      image: {{ include "polaris.image" (list . .Values.image) }}
+      # The server answers ready, and issues a token to the root principal.
+      command:
+        - sh
+        - -c
+        - |
+          set -e
+          curl -sf http://{{ include "polaris.fullname" . }}-mgmt:{{ .Values.server.service.managementPort }}/q/health/ready
+          echo
+          code=$(curl -s -o /dev/null -w '%{http_code}' {{ if .Values.server.https.enabled }}-k {{ end }}-H "{{ .Values.realmHeader }}: {{ first .Values.realms }}" \
+            --data-urlencode grant_type=client_credentials --data-urlencode scope=PRINCIPAL_ROLE:ALL \
+            --data-urlencode "client_id=$(cat /etc/polaris/root/client-id)" \
+            --data-urlencode "client_secret=$(cat /etc/polaris/root/client-secret)" \
+            {{ include "polaris.server.internalUrl" . }}/api/catalog/v1/oauth/tokens)
+          echo "token endpoint: HTTP $code"
+          test "$code" = 200
+      {{- with .Values.containerSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumeMounts:
+        - name: root
+          mountPath: /etc/polaris/root
+          readOnly: true
+  volumes:
+    - name: root
+      secret:
+        secretName: {{ include "polaris.rootSecretName" . }}

@@ -1,0 +1,104 @@
+{{- if .Values.defaultCatalog.enabled }}
+{{- $d := .Values.defaultCatalog -}}
+{{- $https := .Values.server.https -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "polaris.fullname" . }}-default-catalog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+    app.kubernetes.io/component: default-catalog
+  annotations:
+    # After every install and upgrade: creates the catalog, or brings its S3 credentials up to date.
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $d.job.backoffLimit }}
+  activeDeadlineSeconds: {{ $d.job.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "polaris.selectorLabels" (list . "default-catalog") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "polaris.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- include "polaris.imagePullSecrets" . | nindent 6 }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: default-catalog
+          # The MCP image carries the Python the script needs.
+          image: {{ include "polaris.image" (list . .Values.mcp.image) }}
+          imagePullPolicy: {{ .Values.mcp.image.pullPolicy }}
+          command: ["python3.11", "-I", "/etc/polaris/chart/create-catalog.py"]
+          env:
+            - name: POLARIS_URL
+              value: {{ include "polaris.server.internalUrl" . | quote }}
+            - name: POLARIS_REALM
+              value: {{ first .Values.realms | quote }}
+            - name: POLARIS_REALM_HEADER
+              value: {{ .Values.realmHeader | quote }}
+            {{- if and $https.enabled $https.keystore.secretName }}
+            - name: POLARIS_CA_FILE
+              value: /etc/polaris/server-ca/ca.crt
+            {{- end }}
+            - name: CATALOG_NAME
+              value: {{ $d.name | quote }}
+            - name: CATALOG_BASE_LOCATION
+              value: {{ required "defaultCatalog.baseLocation is required (s3://bucket/path)" $d.baseLocation | quote }}
+            - name: CATALOG_ALLOWED_LOCATIONS
+              value: {{ join "," $d.allowedLocations | quote }}
+            - name: S3_ENDPOINT
+              value: {{ $d.s3.endpoint | quote }}
+            - name: S3_REGION
+              value: {{ $d.s3.region | quote }}
+            - name: S3_PATH_STYLE_ACCESS
+              value: {{ $d.s3.pathStyleAccess | toString | quote }}
+            - name: GRANT_TO_PRINCIPAL_ROLES
+              # With Ranger, Polaris makes no grants of its own: access to the catalog is a Ranger policy.
+              value: {{ ternary "" (join "," $d.grantToPrincipalRoles) (eq (include "polaris.ranger.enabled" .) "true") | quote }}
+          {{- with $d.job.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: chart
+              mountPath: /etc/polaris/chart
+              readOnly: true
+            - name: root
+              mountPath: /etc/polaris/root
+              readOnly: true
+            - name: s3
+              mountPath: /etc/polaris/catalog-s3
+              readOnly: true
+            {{- if and $https.enabled $https.keystore.secretName }}
+            - name: server-ca
+              mountPath: /etc/polaris/server-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: chart
+          configMap:
+            name: {{ include "polaris.fullname" . }}
+        - name: root
+          secret:
+            secretName: {{ include "polaris.rootSecretName" . }}
+        - name: s3
+          secret:
+            secretName: {{ include "polaris.s3SecretName" . }}
+            items:
+              - key: {{ $d.s3.accessKeyKey }}
+                path: access-key
+              - key: {{ $d.s3.secretKeyKey }}
+                path: secret-key
+        {{- include "polaris.server.caVolume" . | nindent 8 }}
+{{- end }}

@@ -1,0 +1,93 @@
+{{- if .Values.console.enabled }}
+{{- $oidc := eq (include "polaris.console.oidc.enabled" .) "true" -}}
+{{- $c := .Values.console -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "polaris.console.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "polaris.labels" . | nindent 4 }}
+    app.kubernetes.io/component: console
+spec:
+  replicas: {{ $c.replicas }}
+  selector:
+    matchLabels:
+      {{- include "polaris.selectorLabels" (list . "console") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "polaris.selectorLabels" (list . "console") | nindent 8 }}
+      {{- with $c.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "polaris.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- include "polaris.imagePullSecrets" . | nindent 6 }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: console
+          image: {{ include "polaris.image" (list . $c.image) }}
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          # The image writes the Console's config.js from these at start.
+          env:
+            - name: POLARIS_CONSOLE_API_URL
+              value: {{ include "polaris.console.apiUrl" . | quote }}
+            - name: POLARIS_CONSOLE_REALM
+              value: {{ first .Values.realms | quote }}
+            - name: POLARIS_CONSOLE_ACCESS_CONTROL_MODE
+              value: {{ ternary "ranger" "internal" (eq (include "polaris.ranger.enabled" .) "true") | quote }}
+            {{- if $oidc }}
+            - name: POLARIS_CONSOLE_OIDC_ISSUER_URL
+              value: {{ default .Values.global.security.auth.oidc.issuerUrl $c.oidc.issuerUrl | quote }}
+            - name: POLARIS_CONSOLE_OIDC_CLIENT_ID
+              {{- if $c.oidc.secretRef.name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.oidc.secretRef.name }}
+                  key: {{ default "client_id" $c.oidc.secretRef.clientIdKey }}
+              {{- else }}
+              value: {{ required "console.oidc.clientId or console.oidc.secretRef.name (the Console's public OIDC client) is required when the Console signs in with OIDC" $c.oidc.clientId | quote }}
+              {{- end }}
+            - name: POLARIS_CONSOLE_OIDC_REDIRECT_URI
+              value: {{ default (ternary (printf "https://%s/" (include "polaris.ingress.consoleHost" .)) "" (not (empty (include "polaris.ingress.consoleHost" .)))) $c.oidc.redirectUri | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          {{- with $c.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
