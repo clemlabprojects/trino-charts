@@ -40,7 +40,7 @@ spec:
     spec:
       serviceAccountName: {{ include "polaris.serviceAccountName" . }}
       {{- include "polaris.imagePullSecrets" . | nindent 6 }}
-      {{- with .Values.podSecurityContext }}
+      {{- with (include "polaris.server.podSecurityContext" . | fromYaml) }}
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}

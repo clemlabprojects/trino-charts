@@ -311,3 +311,16 @@ short forms for a plain helm install.
 {{- end -}}
 {{- join "," (uniq $origins) -}}
 {{- end -}}
+
+{{/*
+Pod security context of the server. Its image names its user (USER polaris) rather than its UID, which Kubernetes cannot
+check against runAsNonRoot: off OpenShift the server runs as that user's UID (10000, group 10001), while OpenShift assigns
+a UID of the project's range itself. podSecurityContext wins.
+*/}}
+{{- define "polaris.server.podSecurityContext" -}}
+{{- $ctx := dict -}}
+{{- if not (.Capabilities.APIVersions.Has "security.openshift.io/v1") -}}
+{{- $ctx = dict "runAsUser" 10000 "runAsGroup" 10001 "fsGroup" 10001 -}}
+{{- end -}}
+{{- toYaml (mergeOverwrite $ctx (deepCopy (default (dict) .Values.podSecurityContext))) -}}
+{{- end -}}
