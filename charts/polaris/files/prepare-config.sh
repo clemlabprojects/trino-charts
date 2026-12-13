@@ -44,6 +44,13 @@ if [ "${RANGER_ENABLED:-false}" = "true" ]; then
           printf '%s' "$value" > /tmp/ranger-service-name ;;
         ranger.plugin.polaris.policy.rest.ssl.config.file|ranger.plugin.polaris.policy.cache.dir)
           : ;; # the chart's mount points win
+        ranger.plugin.polaris.ugi.initialize)
+          prop "$PREFIX.authz.default.ugi.initialize" "$value"
+          # The plugin logs in with its keytab, but Hadoop counts the login as Kerberos only when its own security is
+          # on, which nothing in this pod sets (no core-site.xml): Ranger Admin then refuses the policy download
+          # ("Unauthenticated access not allowed"). Force the Kerberos endpoint, which signs in through the JAAS
+          # keytab entry (com.sun.security.jgss.krb5.initiate) the chart writes.
+          [ "$value" = "true" ] && prop "$PREFIX.authz.default.forceSecureEndpointAccess" "true" ;;
         ranger.plugin.polaris.*)
           prop "$PREFIX.authz.default.${name#ranger.plugin.polaris.}" "$value" ;;
         xasecure.*)
