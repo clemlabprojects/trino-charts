@@ -29,7 +29,8 @@
 {{- $_ = set $props "polaris.oidc.principal-mapper.name-claim-path" $o.userClaim -}}
 {{- end -}}
 {{- with (default $o.groupsClaim $o.rolesClaim) -}}
-{{- $_ = set $props "polaris.oidc.principal-roles-mapper.roles-claim-path" . -}}
+{{- /* Quarkus puts this claim in the identity's roles, which the Polaris roles mapper filters and renames. */ -}}
+{{- $_ = set $props "quarkus.oidc.roles.role-claim-path" . -}}
 {{- end -}}
 {{- if $o.rolesFilter -}}
 {{- $_ = set $props "polaris.oidc.principal-roles-mapper.filter" $o.rolesFilter -}}
