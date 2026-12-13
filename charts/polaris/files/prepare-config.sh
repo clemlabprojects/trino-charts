@@ -56,6 +56,10 @@ if [ "${RANGER_ENABLED:-false}" = "true" ]; then
     xml_props "$f" | while IFS="$tab" read -r name value; do
       case "$value" in *"{{"*|*"}}"*) continue ;; esac
       case "$name" in
+        xasecure.audit.destination.log4j|xasecure.audit.log4j.is.enabled|xasecure.audit.destination.log4j.*)
+          # Polaris bundles Ranger's file, HDFS and Solr audit writers only: a log4j destination makes every
+          # authorization fail (ClassNotFoundException: Log4JAuditDestination). Turned off below.
+          : ;;
         xasecure.audit.*)
           # Ranger does not expand _HOST in the audit writer's principal.
           case "$name" in *.principal) value=$(printf '%s' "$value" | sed "s/_HOST/${POD_FQDN:-localhost}/g") ;; esac
@@ -63,6 +67,7 @@ if [ "${RANGER_ENABLED:-false}" = "true" ]; then
       esac
     done
   done
+  prop "$PREFIX.xasecure.audit.destination.log4j" "false"
   # Policy manager SSL file: rebuilt with the truststore and credential file where this pod mounts them
   # (the file KDPS renders may carry another chart's paths).
   ssl_src=$(ls /etc/polaris/ranger/ssl-src/*.xml 2>/dev/null | head -1 || true)
