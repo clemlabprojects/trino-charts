@@ -154,6 +154,23 @@ spec:
             {{- if $jdbc }}
             {{- include "polaris.jdbcEnv" . | nindent 12 }}
             {{- end }}
+            {{- if .Values.defaultCatalog.enabled }}
+            {{- /* The server writes the tables' metadata itself, with the S3 keys of its own environment (the AWS
+                   SDK's default chain), not with those stored on the catalog: on a store without a token service
+                   (Ozone) it needs the catalog's static key too. */}}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "polaris.s3SecretName" . }}
+                  key: {{ .Values.defaultCatalog.s3.accessKeyKey }}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "polaris.s3SecretName" . }}
+                  key: {{ .Values.defaultCatalog.s3.secretKeyKey }}
+            - name: AWS_REGION
+              value: {{ .Values.defaultCatalog.s3.region | quote }}
+            {{- end }}
             {{- if $oidc }}
             {{- with .Values.global.security.auth.oidc.secretRef }}
             {{- if .name }}
