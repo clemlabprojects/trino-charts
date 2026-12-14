@@ -37,7 +37,8 @@
 {{- end -}}
 {{- if $o.rolesMapping.regex -}}
 {{- $_ = set $props "polaris.oidc.principal-roles-mapper.mappings[0].regex" $o.rolesMapping.regex -}}
-{{- $_ = set $props "polaris.oidc.principal-roles-mapper.mappings[0].replacement" (default "$1" $o.rolesMapping.replacement) -}}
+{{- /* Polaris' own authorizer only activates token roles prefixed PRINCIPAL_ROLE:; Ranger takes the bare role name. */ -}}
+{{- $_ = set $props "polaris.oidc.principal-roles-mapper.mappings[0].replacement" (default (ternary "$1" "PRINCIPAL_ROLE:$1" $ranger) $o.rolesMapping.replacement) -}}
 {{- end -}}
 {{- /* External principals (the token's roles go straight to the authorizer) need Ranger: Polaris refuses them with
        its own authorizer. With internal authorization a signed-in user maps to the Polaris principal of the same name. */ -}}

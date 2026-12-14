@@ -57,9 +57,11 @@ global:
         groupsClaim: ""
         rolesClaim: ""
         rolesFilter: "^polaris_.+$"
+        # Empty replacement: the form the authorizer expects. Polaris' own authorizer activates only roles named
+        # PRINCIPAL_ROLE:<role> (replacement PRINCIPAL_ROLE:$1); Ranger receives the role name as is ($1).
         rolesMapping:
           regex: "^polaris_(.+)$"
-          replacement: "$1"
+          replacement: ""
     tls:
       # Trust bundle for the outbound TLS connections of the server (identity provider, Ranger Admin,
       # S3 endpoints) and the catalog job. Same keys as the Trino chart.
