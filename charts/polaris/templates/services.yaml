@@ -28,7 +28,8 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "polaris.labels" . | nindent 4 }}
-    app.kubernetes.io/component: server
+    {{- /* Not "server": clients that look the API up by its component (KDPS's Polaris picker) must find one Service. */}}
+    app.kubernetes.io/component: management
 spec:
   type: ClusterIP
   selector:
