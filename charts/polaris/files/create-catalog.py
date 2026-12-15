@@ -81,6 +81,10 @@ def main():
         "s3.access-key-id": read("/etc/polaris/catalog-s3/access-key"),
         "s3.secret-access-key": read("/etc/polaris/catalog-s3/secret-key"),
     }
+    # Engines drop a table with its files (Trino always asks for a purge), which Polaris refuses unless the catalog
+    # allows it. Kept on an existing catalog too, so an upgrade fixes a catalog this job made before.
+    managed = dict(s3_properties)
+    managed["polaris.config.drop-with-purge.enabled"] = os.environ.get("CATALOG_DROP_WITH_PURGE", "true")
     storage = {
         "storageType": "S3",
         "allowedLocations": allowed,
@@ -95,7 +99,7 @@ def main():
     status, current = call("GET", path, token=access_token)
     if status == 404:
         properties = {"default-base-location": base_location}
-        properties.update(s3_properties)
+        properties.update(managed)
         body = {"catalog": {"name": NAME, "type": "INTERNAL", "properties": properties,
                             "storageConfigInfo": storage}}
         status, answer = call("POST", "/api/management/v1/catalogs", body, token=access_token)
@@ -104,15 +108,15 @@ def main():
         print("catalog %s created at %s" % (NAME, base_location))
     elif status == 200:
         properties = dict(current.get("properties") or {})
-        if all(properties.get(k) == v for k, v in s3_properties.items()):
-            print("catalog %s exists, S3 credentials unchanged" % NAME)
+        if all(properties.get(k) == v for k, v in managed.items()):
+            print("catalog %s exists, S3 credentials and drop-with-purge unchanged" % NAME)
         else:
-            properties.update(s3_properties)
+            properties.update(managed)
             body = {"currentEntityVersion": current["entityVersion"], "properties": properties}
             status, answer = call("PUT", path, body, token=access_token)
             if status != 200:
                 sys.exit("updating catalog %s failed: HTTP %s %s" % (NAME, status, answer.get("error", answer)))
-            print("catalog %s exists, S3 credentials updated" % NAME)
+            print("catalog %s exists, S3 credentials and drop-with-purge updated" % NAME)
     else:
         sys.exit("reading catalog %s failed: HTTP %s %s" % (NAME, status, current.get("error", current)))
 

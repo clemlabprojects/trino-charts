@@ -285,6 +285,9 @@ defaultCatalog:
     existingSecret: ""
     accessKeyKey: access-key
     secretKeyKey: secret-key
+  # Lets engines drop a table with its files (polaris.config.drop-with-purge.enabled): Trino always asks for a purge,
+  # which Polaris refuses otherwise. Also set on a catalog this job created before.
+  dropWithPurge: true
   # Catalog role granted CATALOG_MANAGE_CONTENT and assigned to these principal roles (internal authorization).
   grantToPrincipalRoles: []
   job:

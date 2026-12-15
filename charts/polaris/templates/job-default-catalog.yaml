@@ -59,6 +59,8 @@ spec:
               value: {{ $d.s3.region | quote }}
             - name: S3_PATH_STYLE_ACCESS
               value: {{ $d.s3.pathStyleAccess | toString | quote }}
+            - name: CATALOG_DROP_WITH_PURGE
+              value: {{ ne (toString $d.dropWithPurge) "false" | toString | quote }}
             - name: GRANT_TO_PRINCIPAL_ROLES
               # With Ranger, Polaris makes no grants of its own: access to the catalog is a Ranger policy.
               value: {{ ternary "" (join "," $d.grantToPrincipalRoles) (eq (include "polaris.ranger.enabled" .) "true") | quote }}
