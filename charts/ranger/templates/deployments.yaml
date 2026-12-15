@@ -1,0 +1,69 @@
+{{- $pw := include "ranger.passwordsSecretName" . -}}
+{{- $k := .Values.passwords.keys -}}
+{{- $auth := .Values.global.security.auth.mode | default "none" | lower -}}
+{{- $tls := .Values.global.security.tls -}}
+{{- $a := .Values.admin -}}
+{{- $adminDb := dict "ctx" . "p" .Values.persistence "suffix" "db" -}}
+{{- /* ---------------------------------------------------------------- Admin */ -}}
+{{- $env := list
+      (include "ranger.secretEnv" (dict "name" "DB_PASSWORD" "secret" (include "ranger.db.passwordSecret" $adminDb) "key" (include "ranger.db.passwordKey" $adminDb)))
+      (include "ranger.secretEnv" (dict "name" "RANGER_ADMIN_PASSWORD" "secret" $pw "key" $k.admin))
+      (include "ranger.secretEnv" (dict "name" "RANGER_KEYADMIN_PASSWORD" "secret" $pw "key" $k.keyadmin))
+      (include "ranger.secretEnv" (dict "name" "RANGER_USERSYNC_PASSWORD" "secret" $pw "key" $k.usersync))
+      (include "ranger.secretEnv" (dict "name" "RANGER_TAGSYNC_PASSWORD" "secret" $pw "key" $k.tagsync)) -}}
+{{- if has $auth (list "ldap" "ad") }}
+{{- $ref := include "ranger.credentialRef" (dict "ctx" . "ref" $a.authentication.ldap.bindPasswordSecret "key" "admin-ldap-bind-password") | fromYaml -}}
+{{- $env = append $env (include "ranger.secretEnv" (dict "name" "LDAP_BIND_PASSWORD" "secret" $ref.name "key" $ref.key)) -}}
+{{- end }}
+{{- $volumes := "" -}}
+{{- $mounts := "" -}}
+{{- if $a.https.enabled }}
+{{- $env = append $env (include "ranger.secretEnv" (dict "name" "ADMIN_KEYSTORE_PASSWORD" "secret" (default $a.https.keystore.secretName $a.https.keystore.passwordSecretName) "key" $a.https.keystore.passwordKey)) -}}
+{{- $volumes = printf "- name: admin-keystore\n  secret:\n    secretName: %s\n" (required "admin.https.keystore.secretName is required with HTTPS" $a.https.keystore.secretName) -}}
+{{- $mounts = "- name: admin-keystore\n  mountPath: /etc/security/ranger-admin/keystore\n  readOnly: true\n" -}}
+{{- if $a.https.truststore.secretName }}
+{{- $env = append $env (include "ranger.secretEnv" (dict "name" "ADMIN_TRUSTSTORE_PASSWORD" "secret" (default $a.https.truststore.secretName $a.https.truststore.passwordSecretName) "key" $a.https.truststore.passwordKey)) -}}
+{{- $volumes = printf "%s- name: admin-truststore\n  secret:\n    secretName: %s\n" $volumes $a.https.truststore.secretName -}}
+{{- $mounts = printf "%s- name: admin-truststore\n  mountPath: /etc/security/ranger-admin/truststore\n  readOnly: true\n" $mounts -}}
+{{- end }}
+{{- end }}
+{{- with $a.extraVolumes }}{{ $volumes = printf "%s%s\n" $volumes (toYaml .) }}{{ end }}
+{{- with $a.extraVolumeMounts }}{{ $mounts = printf "%s%s\n" $mounts (toYaml .) }}{{ end }}
+{{- $ports := printf "- name: http\n  containerPort: 6080\n- name: https\n  containerPort: 6182\n" -}}
+{{- $probePort := ternary "https" "http" $a.https.enabled -}}
+{{- $scheme := ternary "HTTPS" "HTTP" $a.https.enabled -}}
+{{- $probes := printf "readinessProbe:\n  httpGet:\n    path: /login.jsp\n    port: %s\n    scheme: %s\n  initialDelaySeconds: %v\n  periodSeconds: %v\n  failureThreshold: %v\nlivenessProbe:\n  tcpSocket:\n    port: %s\n  initialDelaySeconds: %v\n  periodSeconds: %v\n  failureThreshold: %v\n" $probePort $scheme $a.readinessProbe.initialDelaySeconds $a.readinessProbe.periodSeconds $a.readinessProbe.failureThreshold $probePort $a.livenessProbe.initialDelaySeconds $a.livenessProbe.periodSeconds $a.livenessProbe.failureThreshold -}}
+{{ include "ranger.deployment" (dict "ctx" . "component" "admin" "c" $a "replicas" $a.replicas "env" (join "\n" $env) "volumes" $volumes "mounts" $mounts "ports" $ports "probes" $probes "kerberos" (eq (include "ranger.kerberos.enabled" .) "true")) }}
+{{- /* ---------------------------------------------------------------- UserSync */ -}}
+{{- if .Values.usersync.enabled }}
+{{- $u := .Values.usersync -}}
+{{- $uenv := list (include "ranger.secretEnv" (dict "name" "RANGER_USERSYNC_PASSWORD" "secret" $pw "key" $k.usersync)) -}}
+{{- if eq $u.source "ldap" }}
+{{- $ref := include "ranger.credentialRef" (dict "ctx" . "ref" $u.ldap.bindPasswordSecret "key" "usersync-ldap-bind-password") | fromYaml -}}
+{{- $uenv = append $uenv (include "ranger.secretEnv" (dict "name" "LDAP_BIND_PASSWORD" "secret" $ref.name "key" $ref.key)) -}}
+{{- end }}
+{{- if and $tls.enabled $tls.truststoreSecret }}
+{{- $uenv = append $uenv (include "ranger.secretEnv" (dict "name" "TRUSTSTORE_PASSWORD" "secret" $tls.truststoreSecret "key" $tls.truststorePasswordKey)) -}}
+{{- end }}
+{{ printf "\n---\n" }}{{ include "ranger.deployment" (dict "ctx" . "component" "usersync" "c" $u "env" (join "\n" $uenv) "ports" "- name: unixauth\n  containerPort: 5151\n" "kerberos" false) }}
+{{- end }}
+{{- /* ---------------------------------------------------------------- TagSync */ -}}
+{{- if .Values.tagsync.enabled }}
+{{- $t := .Values.tagsync -}}
+{{- $tenv := list (include "ranger.secretEnv" (dict "name" "RANGER_TAGSYNC_PASSWORD" "secret" $pw "key" $k.tagsync)) -}}
+{{- if $t.atlasRest.enabled }}
+{{- $ref := include "ranger.credentialRef" (dict "ctx" . "ref" $t.atlasRest.passwordSecret "key" "atlas-password") | fromYaml -}}
+{{- $tenv = append $tenv (include "ranger.secretEnv" (dict "name" "ATLAS_PASSWORD" "secret" $ref.name "key" $ref.key)) -}}
+{{- end }}
+{{ printf "\n---\n" }}{{ include "ranger.deployment" (dict "ctx" . "component" "tagsync" "c" $t "env" (join "\n" $tenv) "kerberos" false) }}
+{{- end }}
+{{- /* ---------------------------------------------------------------- KMS */ -}}
+{{- if .Values.kms.enabled }}
+{{- $m := .Values.kms -}}
+{{- $kmsDb := dict "ctx" . "p" $m.persistence "suffix" "kms-db" -}}
+{{- $menv := list
+      (include "ranger.secretEnv" (dict "name" "KMS_DB_PASSWORD" "secret" (include "ranger.db.passwordSecret" $kmsDb) "key" (include "ranger.db.passwordKey" $kmsDb)))
+      (include "ranger.secretEnv" (dict "name" "KMS_MASTER_KEY_PASSWORD" "secret" $pw "key" $k.kmsMasterKey)) -}}
+{{- $mprobes := "readinessProbe:\n  tcpSocket:\n    port: http\n  initialDelaySeconds: 60\n  periodSeconds: 10\n  failureThreshold: 30\nlivenessProbe:\n  tcpSocket:\n    port: http\n  initialDelaySeconds: 300\n  periodSeconds: 20\n  failureThreshold: 6\n" -}}
+{{ printf "\n---\n" }}{{ include "ranger.deployment" (dict "ctx" . "component" "kms" "c" $m "env" (join "\n" $menv) "ports" (printf "- name: http\n  containerPort: %v\n" $m.service.port) "probes" $mprobes "kerberos" false) }}
+{{- end }}

@@ -1,0 +1,15 @@
+Apache Ranger {{ .Chart.AppVersion }} — release {{ .Release.Name }} in {{ .Release.Namespace }}
+
+Admin:    {{ include "ranger.admin.externalUrl" . }}
+          in the cluster: {{ include "ranger.admin.internalUrl" . }}
+Accounts: admin and keyadmin (KMS repositories); passwords in Secret {{ include "ranger.passwordsSecretName" . }}
+{{- if .Values.usersync.enabled }}
+UserSync: source {{ .Values.usersync.source }}, every {{ .Values.usersync.intervalMinutes }} min
+{{- end }}
+{{- if .Values.tagsync.enabled }}
+TagSync:  {{ ternary "Atlas REST" "no source" .Values.tagsync.atlasRest.enabled }}
+{{- end }}
+{{- if .Values.kms.enabled }}
+KMS:      http://{{ include "ranger.componentName" (dict "ctx" . "component" "kms") }}.{{ .Release.Namespace }}.svc:{{ .Values.kms.service.port }}/kms
+          create its Ranger repository ({{ default (printf "%s-kms" (include "ranger.fullname" .)) .Values.kms.repositoryName }}) as keyadmin
+{{- end }}

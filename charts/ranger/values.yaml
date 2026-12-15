@@ -1,0 +1,354 @@
+# Apache Ranger for KDPS: Admin, UserSync, TagSync and KMS from the ODP Ranger images (ODP-653).
+#
+# Every component starts the way Apache Ranger's own docker setup does: setup.sh reads install.properties, then the
+# component runs. A prepare-config init container builds that install.properties from the one packaged in the image,
+# the settings below and the passwords (Secrets), and writes it where the image reads it
+# (/etc/ranger-config/<component>/install.properties). Properties install.properties does not carry go to the
+# component's XML configuration through conf-overrides (<component>.siteOverrides below).
+#
+# KDPS services authenticate to Ranger Admin with two-way SSL (admin.https.clientAuth), never with Kerberos.
+# Kerberos, when the platform context is Kerberized, is only used outbound: Admin reads audit from the context's Solr.
+
+nameOverride: ""
+fullnameOverride: ""
+
+global:
+  imageRegistry: "registry.clemlab.com/clemlabprojects"
+  imagePullSecrets: []
+  security:
+    kerberos:
+      # On: Admin reads audit from a Kerberized Solr with the release's keytab (outbound only). The pod is labelled for
+      # the KDPS keytab webhook, or mounts keytab.secretName when the keytab is pre-provisioned.
+      enabled: false
+      injectionMode: WEBHOOK # WEBHOOK | PRE_PROVISIONED
+      realm: EXAMPLE.COM
+      principal: "" # e.g. ranger-<namespace>@EXAMPLE.COM
+      configMapName: "" # krb5.conf ConfigMap (KDPS: <release>-krb5-conf)
+      key: krb5.conf
+      mountPath: /etc/krb5.conf
+      keytab:
+        mountPath: /etc/security/keytabs
+        secretDataKey: service.keytab
+        secretName: ""
+    admissionWebhook:
+      injectKeytab:
+        enabled: true
+        needsKeytabLabelKey: security.clemlab.com/needs-keytab
+        serviceLabelKey: security.clemlab.com/service
+    # Sign-in to the Ranger UI. Ranger has no OIDC sign-in of its own (its SSO is KnoxSSO, added later):
+    # none = Ranger's own users; ldap / ad = the security profile's directory (admin.authentication below).
+    auth:
+      mode: none
+    tls:
+      # Trust bundle for outbound TLS (LDAPS, Solr, Atlas): a JKS truststore Secret.
+      enabled: false
+      truststoreSecret: ""
+      truststoreKey: truststore.jks
+      truststorePasswordKey: truststore.password
+      mountPath: /etc/security/truststore/truststore.jks
+
+image:
+  # Per component: <global.imageRegistry>/<repository>:<tag>. Empty tag: the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext: {}
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+commonLabels: {}
+
+# Passwords of Ranger's own accounts (admin, keyadmin, rangerusersync, rangertagsync). Empty: generated once and kept
+# in the Secret <fullname>-passwords across upgrades. existingSecret: a Secret with the keys below instead.
+passwords:
+  existingSecret: ""
+  admin: ""
+  keyadmin: ""
+  usersync: ""
+  tagsync: ""
+  keys:
+    admin: admin-password
+    keyadmin: keyadmin-password
+    usersync: usersync-password
+    tagsync: tagsync-password
+    kmsMasterKey: kms-master-key-password
+
+# ------------------------------------------------------------------------------------------------
+# Admin
+# ------------------------------------------------------------------------------------------------
+admin:
+  image:
+    repository: ranger-admin
+  replicas: 1
+  heapSize: 1g
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      memory: 3Gi
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  service:
+    type: ClusterIP
+    httpPort: 6080
+    httpsPort: 6182
+  # HTTPS on Admin itself, needed for two-way SSL with the plugins of KDPS services: a PKCS12 or JKS keystore Secret.
+  https:
+    enabled: false
+    keystore:
+      secretName: ""
+      key: keystore.jks
+      passwordSecretName: ""
+      passwordKey: keystore.password
+      alias: rangeradmin
+    # want: a client may present a certificate (plugins do, browsers need not). Plugins are then checked against the
+    # repository's "Common Name for Certificate". Plain HTTP is turned off.
+    clientAuth: want
+    # Truststore with the CA that signed the plugins' client certificates (KDPS's CA).
+    truststore:
+      secretName: ""
+      key: truststore.jks
+      passwordSecretName: ""
+      passwordKey: truststore.password
+  # External address of Admin (UI, plugins outside the cluster). Empty: https://<ingress.host> when the ingress is on,
+  # else the in-cluster Service.
+  externalUrl: ""
+  # Sign-in to the UI: the security profile's directory (global.security.auth.mode ldap | ad).
+  authentication:
+    ldap:
+      url: "" # ldaps://ldap.example.com:636
+      baseDn: ""
+      bindDn: ""
+      bindPassword: ""
+      bindPasswordSecret:
+        name: ""
+        key: bind-password
+      userDnPattern: "uid={0},cn=users,cn=accounts,dc=example,dc=com"
+      userSearchFilter: "(uid={0})"
+      groupSearchBase: ""
+      groupSearchFilter: "(member=uid={0},cn=users,cn=accounts,dc=example,dc=com)"
+      groupRoleAttribute: cn
+      referral: ignore
+    ad:
+      domain: ""
+      url: ""
+      baseDn: ""
+      bindDn: ""
+      userSearchFilter: "(sAMAccountName={0})"
+      referral: ignore
+  # Audit: Ranger Admin's audit page reads the events plugins write to Solr (ranger_audits). Kerberized Solr: the
+  # release's keytab (global.security.kerberos), outbound only.
+  audit:
+    enabled: false
+    solr:
+      urls: "" # http://solr.example.com:8886/solr/ranger_audits
+      zookeepers: ""
+      collection: ranger_audits
+      kerberos: false
+  # Extra install.properties settings (key: value) and XML properties ({file: {key: value}}), applied last.
+  installProperties: {}
+  siteOverrides: {}
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  readinessProbe:
+    initialDelaySeconds: 60
+    periodSeconds: 10
+    failureThreshold: 30
+  livenessProbe:
+    initialDelaySeconds: 300
+    periodSeconds: 20
+    failureThreshold: 6
+
+# ------------------------------------------------------------------------------------------------
+# Database of Admin (and, separately, of KMS)
+# ------------------------------------------------------------------------------------------------
+persistence:
+  # An existing PostgreSQL: host, database and owner prepared beforehand (setup runs in SeparateDBA mode).
+  jdbc:
+    host: "" # postgres.example.com:5432
+    database: ranger
+    username: rangeradmin
+    password: ""
+    existingSecret: ""
+    passwordKey: password
+  # A PostgreSQL cluster of its own, run by the CloudNativePG operator (KDPS installs it on Kubernetes, OpenShift takes
+  # it from OperatorHub). The operator creates the database, its owner and the Secret <fullname>-db-app.
+  cnpg:
+    enabled: true
+    instances: 1
+    imageName: ""
+    imageTag: "17.7"
+    database: ranger
+    owner: rangeradmin
+    storage:
+      size: 10Gi
+      storageClass: ""
+    # Keep the cluster, its volume and its data when the release is uninstalled.
+    keepOnUninstall: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+
+# ------------------------------------------------------------------------------------------------
+# UserSync: users and groups of the security profile's directory
+# ------------------------------------------------------------------------------------------------
+usersync:
+  enabled: false
+  image:
+    repository: ranger-usersync
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  source: ldap # ldap | unix
+  intervalMinutes: 5
+  ldap:
+    url: ""
+    bindDn: ""
+    bindPassword: ""
+    bindPasswordSecret:
+      name: ""
+      key: bind-password
+    searchBase: ""
+    userSearchBase: ""
+    userSearchFilter: ""
+    userObjectClass: person
+    userNameAttribute: uid
+    userGroupNameAttribute: memberof,ismemberof
+    groupSearchEnabled: true
+    groupSearchBase: ""
+    groupObjectClass: groupofnames
+    groupSearchFilter: ""
+    groupNameAttribute: cn
+    groupMemberAttribute: member
+    referral: ignore
+    pagedResults: true
+  installProperties: {}
+  siteOverrides: {}
+  extraEnv: []
+
+# ------------------------------------------------------------------------------------------------
+# TagSync: tags from Atlas (REST) or a file, to Ranger's tag service
+# ------------------------------------------------------------------------------------------------
+tagsync:
+  enabled: false
+  image:
+    repository: ranger-tagsync
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  atlasRest:
+    enabled: false
+    endpoint: ""
+    username: ""
+    password: ""
+    passwordSecret:
+      name: ""
+      key: password
+    intervalMillis: 900000
+  # Atlas cluster name -> Ranger service, e.g. "clemlabtest,hive,clemlabtest_hive" (TAGSYNC_ATLAS_TO_RANGER_SERVICE_MAPPING)
+  serviceMapping: ""
+  installProperties: {}
+  siteOverrides: {}
+  extraEnv: []
+
+# ------------------------------------------------------------------------------------------------
+# KMS
+# ------------------------------------------------------------------------------------------------
+kms:
+  enabled: false
+  image:
+    repository: ranger-kms
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  service:
+    type: ClusterIP
+    port: 9292
+  # Ranger service (repository) of KMS in Admin; KMS repositories are created by keyadmin.
+  repositoryName: ""
+  masterKeyPassword: ""
+  persistence:
+    jdbc:
+      host: ""
+      database: rangerkms
+      username: rangerkms
+      password: ""
+      existingSecret: ""
+      passwordKey: password
+    cnpg:
+      enabled: true
+      instances: 1
+      imageName: ""
+      imageTag: "17.7"
+      database: rangerkms
+      owner: rangerkms
+      storage:
+        size: 5Gi
+        storageClass: ""
+      keepOnUninstall: true
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          memory: 1Gi
+  installProperties: {}
+  siteOverrides: {}
+  extraEnv: []
+
+# ------------------------------------------------------------------------------------------------
+# Exposure of Admin (UI, REST)
+# ------------------------------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tls: []
+# OpenShift Route instead of an Ingress (auto: when the cluster serves route.openshift.io).
+route:
+  enabled: auto # auto | true | false
+  # edge: the router terminates TLS (UI, REST with a password). passthrough: TLS reaches Admin (two-way SSL from
+  # outside the cluster; needs admin.https.enabled).
+  termination: edge

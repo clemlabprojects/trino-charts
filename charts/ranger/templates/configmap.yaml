@@ -1,0 +1,224 @@
+{{- /* What prepare-config turns into each component's install.properties and conf-overrides (see files/prepare-config.py).
+       Passwords are ${NAME} references to environment variables the init container reads from Secrets. */ -}}
+{{- $auth := .Values.global.security.auth.mode | default "none" | lower -}}
+{{- $a := .Values.admin -}}
+{{- $adminDb := dict "ctx" . "p" .Values.persistence "suffix" "db" -}}
+{{- $kmsDb := dict "ctx" . "p" .Values.kms.persistence "suffix" "kms-db" -}}
+{{- $krb := .Values.global.security.kerberos -}}
+{{- $tls := .Values.global.security.tls -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ranger.fullname" . }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ranger.labels" . | nindent 4 }}
+data:
+  prepare-config.py: |
+{{ .Files.Get "files/prepare-config.py" | indent 4 }}
+  admin.install.properties: |
+    DB_FLAVOR=POSTGRES
+    SQL_CONNECTOR_JAR=/usr/share/java/postgresql.jar
+    setup_mode=SeparateDBA
+    db_host={{ include "ranger.db.host" $adminDb }}
+    db_name={{ include "ranger.db.name" $adminDb }}
+    db_user={{ include "ranger.db.user" $adminDb }}
+    db_password=${DB_PASSWORD}
+    db_root_user={{ include "ranger.db.user" $adminDb }}
+    db_root_password=${DB_PASSWORD}
+    rangerAdmin_password=${RANGER_ADMIN_PASSWORD}
+    keyadmin_password=${RANGER_KEYADMIN_PASSWORD}
+    rangerUsersync_password=${RANGER_USERSYNC_PASSWORD}
+    rangerTagsync_password=${RANGER_TAGSYNC_PASSWORD}
+    {{- if $a.audit.enabled }}
+    audit_store=solr
+    audit_solr_urls={{ required "admin.audit.solr.urls is required with audit on" $a.audit.solr.urls }}
+    audit_solr_zookeepers={{ $a.audit.solr.zookeepers }}
+    audit_solr_collection_name={{ $a.audit.solr.collection }}
+    audit_solr_bootstrap_enabled=false
+    {{- else }}
+    audit_store=
+    {{- end }}
+    policymgr_external_url={{ include "ranger.admin.externalUrl" . }}
+    {{- if $a.https.enabled }}
+    policymgr_http_enabled=false
+    policymgr_https_keystore_file=/etc/security/ranger-admin/keystore/{{ $a.https.keystore.key }}
+    policymgr_https_keystore_keyalias={{ $a.https.keystore.alias }}
+    policymgr_https_keystore_password=${ADMIN_KEYSTORE_PASSWORD}
+    {{- else }}
+    policymgr_http_enabled=true
+    {{- end }}
+    {{- if eq $auth "ldap" }}
+    {{- $l := $a.authentication.ldap }}
+    authentication_method=LDAP
+    xa_ldap_url={{ required "admin.authentication.ldap.url is required with ldap sign-in" $l.url }}
+    xa_ldap_userDNpattern={{ $l.userDnPattern }}
+    xa_ldap_groupSearchBase={{ $l.groupSearchBase }}
+    xa_ldap_groupSearchFilter={{ $l.groupSearchFilter }}
+    xa_ldap_groupRoleAttribute={{ $l.groupRoleAttribute }}
+    xa_ldap_base_dn={{ $l.baseDn }}
+    xa_ldap_bind_dn={{ $l.bindDn }}
+    xa_ldap_bind_password=${LDAP_BIND_PASSWORD}
+    xa_ldap_referral={{ $l.referral }}
+    xa_ldap_userSearchFilter={{ $l.userSearchFilter }}
+    {{- else if eq $auth "ad" }}
+    {{- $d := $a.authentication.ad }}
+    authentication_method=ACTIVE_DIRECTORY
+    xa_ldap_ad_domain={{ $d.domain }}
+    xa_ldap_ad_url={{ required "admin.authentication.ad.url is required with ad sign-in" $d.url }}
+    xa_ldap_ad_base_dn={{ $d.baseDn }}
+    xa_ldap_ad_bind_dn={{ $d.bindDn }}
+    xa_ldap_ad_bind_password=${LDAP_BIND_PASSWORD}
+    xa_ldap_ad_referral={{ $d.referral }}
+    xa_ldap_ad_userSearchFilter={{ $d.userSearchFilter }}
+    {{- else }}
+    authentication_method=NONE
+    {{- end }}
+    hadoop_conf=
+    RANGER_ADMIN_LOG_DIR=/var/log/ranger/admin
+    RANGER_PID_DIR_PATH=/var/run/ranger
+    ranger_admin_max_heap_size={{ $a.heapSize }}
+    {{- range $k, $v := $a.installProperties }}
+    {{ $k }}={{ $v }}
+    {{- end }}
+  admin--ranger-admin-site.xml.properties: |
+    {{- if eq (include "ranger.kerberos.enabled" .) "true" }}
+    # Audit from a Kerberized Solr, read with the release's keytab (outbound only: no inbound Kerberos on Admin)
+    xasecure.audit.jaas.Client.loginModuleName=com.sun.security.auth.module.Krb5LoginModule
+    xasecure.audit.jaas.Client.loginModuleControlFlag=required
+    xasecure.audit.jaas.Client.option.useKeyTab=true
+    xasecure.audit.jaas.Client.option.storeKey=true
+    xasecure.audit.jaas.Client.option.serviceName=solr
+    xasecure.audit.jaas.Client.option.principal={{ required "global.security.kerberos.principal is required for Kerberized audit" $krb.principal }}
+    xasecure.audit.jaas.Client.option.keyTab={{ include "ranger.keytabPath" . }}
+    {{- end }}
+    {{- if $a.https.enabled }}
+    # Two-way SSL: plugins present a client certificate, checked against the repository's "Common Name for Certificate"
+    ranger.service.http.enabled=false
+    ranger.service.https.attrib.clientAuth={{ $a.https.clientAuth }}
+    {{- if $a.https.truststore.secretName }}
+    ranger.truststore.file=/etc/security/ranger-admin/truststore/{{ $a.https.truststore.key }}
+    ranger.truststore.password=${ADMIN_TRUSTSTORE_PASSWORD}
+    {{- end }}
+    {{- end }}
+    {{- range $k, $v := (get $a.siteOverrides "ranger-admin-site.xml" | default dict) }}
+    {{ $k }}={{ $v }}
+    {{- end }}
+  {{- range $file, $props := $a.siteOverrides }}
+  {{- if ne $file "ranger-admin-site.xml" }}
+  admin--{{ $file }}.properties: |
+    {{- range $k, $v := $props }}
+    {{ $k }}={{ $v }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.usersync.enabled }}
+  {{- $u := .Values.usersync }}
+  usersync.install.properties: |
+    POLICY_MGR_URL={{ include "ranger.admin.internalUrl" . }}
+    SYNC_SOURCE={{ $u.source }}
+    SYNC_INTERVAL={{ $u.intervalMinutes }}
+    rangerUsersync_password=${RANGER_USERSYNC_PASSWORD}
+    logdir=/var/log/ranger/usersync
+    USERSYNC_PID_DIR_PATH=/var/run/ranger
+    hadoop_conf=/tmp
+    {{- if eq $u.source "ldap" }}
+    {{- $l := $u.ldap }}
+    SYNC_LDAP_URL={{ required "usersync.ldap.url is required with the ldap source" $l.url }}
+    SYNC_LDAP_BIND_DN={{ $l.bindDn }}
+    SYNC_LDAP_BIND_PASSWORD=${LDAP_BIND_PASSWORD}
+    SYNC_LDAP_SEARCH_BASE={{ $l.searchBase }}
+    SYNC_LDAP_USER_SEARCH_BASE={{ $l.userSearchBase }}
+    SYNC_LDAP_USER_SEARCH_FILTER={{ $l.userSearchFilter }}
+    SYNC_LDAP_USER_OBJECT_CLASS={{ $l.userObjectClass }}
+    SYNC_LDAP_USER_NAME_ATTRIBUTE={{ $l.userNameAttribute }}
+    SYNC_LDAP_USER_GROUP_NAME_ATTRIBUTE={{ $l.userGroupNameAttribute }}
+    SYNC_GROUP_SEARCH_ENABLED={{ $l.groupSearchEnabled }}
+    SYNC_GROUP_USER_MAP_SYNC_ENABLED={{ $l.groupSearchEnabled }}
+    SYNC_GROUP_SEARCH_BASE={{ $l.groupSearchBase }}
+    SYNC_GROUP_OBJECT_CLASS={{ $l.groupObjectClass }}
+    SYNC_LDAP_GROUP_SEARCH_FILTER={{ $l.groupSearchFilter }}
+    SYNC_GROUP_NAME_ATTRIBUTE={{ $l.groupNameAttribute }}
+    SYNC_GROUP_MEMBER_ATTRIBUTE_NAME={{ $l.groupMemberAttribute }}
+    SYNC_LDAP_REFERRAL={{ $l.referral }}
+    SYNC_PAGED_RESULTS_ENABLED={{ $l.pagedResults }}
+    {{- end }}
+    {{- if $tls.enabled }}
+    AUTH_SSL_TRUSTSTORE_FILE={{ $tls.mountPath }}
+    AUTH_SSL_TRUSTSTORE_PASSWORD=${TRUSTSTORE_PASSWORD}
+    {{- end }}
+    {{- range $k, $v := $u.installProperties }}
+    {{ $k }}={{ $v }}
+    {{- end }}
+  {{- range $file, $props := $u.siteOverrides }}
+  usersync--{{ $file }}.properties: |
+    {{- range $k, $v := $props }}
+    {{ $k }}={{ $v }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.tagsync.enabled }}
+  {{- $t := .Values.tagsync }}
+  tagsync.install.properties: |
+    TAG_DEST_RANGER_ENDPOINT={{ include "ranger.admin.internalUrl" . }}
+    rangerTagsync_password=${RANGER_TAGSYNC_PASSWORD}
+    TAG_SOURCE_ATLAS_ENABLED=false
+    TAG_SOURCE_FILE_ENABLED=false
+    TAG_SOURCE_ATLASREST_ENABLED={{ $t.atlasRest.enabled }}
+    {{- if $t.atlasRest.enabled }}
+    TAG_SOURCE_ATLASREST_ENDPOINT={{ required "tagsync.atlasRest.endpoint is required" $t.atlasRest.endpoint }}
+    TAG_SOURCE_ATLASREST_USERNAME={{ $t.atlasRest.username }}
+    TAG_SOURCE_ATLASREST_PASSWORD=${ATLAS_PASSWORD}
+    TAG_SOURCE_ATLASREST_DOWNLOAD_INTERVAL_IN_MILLIS={{ $t.atlasRest.intervalMillis }}
+    {{- end }}
+    {{- with $t.serviceMapping }}
+    TAGSYNC_ATLAS_TO_RANGER_SERVICE_MAPPING={{ . }}
+    {{- end }}
+    logdir=/var/log/ranger/tagsync
+    TAGSYNC_PID_DIR_PATH=/var/run/ranger
+    {{- range $k, $v := $t.installProperties }}
+    {{ $k }}={{ $v }}
+    {{- end }}
+  {{- range $file, $props := $t.siteOverrides }}
+  tagsync--{{ $file }}.properties: |
+    {{- range $k, $v := $props }}
+    {{ $k }}={{ $v }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.kms.enabled }}
+  {{- $k := .Values.kms }}
+  kms.install.properties: |
+    DB_FLAVOR=POSTGRES
+    SQL_CONNECTOR_JAR=/usr/share/java/postgresql.jar
+    setup_mode=SeparateDBA
+    db_host={{ include "ranger.db.host" $kmsDb }}
+    db_name={{ include "ranger.db.name" $kmsDb }}
+    db_user={{ include "ranger.db.user" $kmsDb }}
+    db_password=${KMS_DB_PASSWORD}
+    db_root_user={{ include "ranger.db.user" $kmsDb }}
+    db_root_password=${KMS_DB_PASSWORD}
+    KMS_MASTER_KEY_PASSWD=${KMS_MASTER_KEY_PASSWORD}
+    POLICY_MGR_URL={{ include "ranger.admin.internalUrl" . }}
+    REPOSITORY_NAME={{ default (printf "%s-kms" (include "ranger.fullname" .)) $k.repositoryName }}
+    hadoop_conf=
+    RANGER_KMS_LOG_DIR=/var/log/ranger/kms
+    RANGER_KMS_PID_DIR_PATH=/var/run/ranger
+    {{- range $key, $v := $k.installProperties }}
+    {{ $key }}={{ $v }}
+    {{- end }}
+  kms--ranger-kms-site.xml.properties: |
+    # Hadoop KMS clients call /kms/v1/...: the packaged default is "/"
+    ranger.contextName=/kms
+    {{- range $key, $v := (get $k.siteOverrides "ranger-kms-site.xml" | default dict) }}
+    {{ $key }}={{ $v }}
+    {{- end }}
+  {{- range $file, $props := $k.siteOverrides }}
+  {{- if ne $file "ranger-kms-site.xml" }}
+  kms--{{ $file }}.properties: |
+    {{- range $key, $v := $props }}
+    {{ $key }}={{ $v }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- end }}

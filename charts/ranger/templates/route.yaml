@@ -1,0 +1,47 @@
+{{- /* OpenShift Route to Admin (UI, REST). edge: the router terminates TLS with the ingress certificate Secret when given.
+       passthrough: TLS reaches Admin itself, which two-way SSL from outside the cluster needs. */ -}}
+{{- if and (eq (include "ranger.route.enabled" .) "true") .Values.ingress.host (not .Values.ingress.enabled) }}
+{{- $passthrough := eq .Values.route.termination "passthrough" -}}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "ranger.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ranger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: admin
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  host: {{ .Values.ingress.host }}
+  to:
+    kind: Service
+    name: {{ include "ranger.admin.serviceName" . }}
+  port:
+    targetPort: {{ ternary "https" (ternary "https" "http" .Values.admin.https.enabled) $passthrough }}
+  tls:
+    {{- if $passthrough }}
+    termination: passthrough
+    {{- else if .Values.admin.https.enabled }}
+    termination: reencrypt
+    {{- else }}
+    termination: edge
+    {{- end }}
+    insecureEdgeTerminationPolicy: Redirect
+    {{- if not $passthrough }}
+    {{- with (first (default (list) .Values.ingress.tls)) }}
+    {{- with .secretName }}
+    {{- $s := lookup "v1" "Secret" $.Release.Namespace . }}
+    {{- if $s }}
+    certificate: {{ index $s.data "tls.crt" | b64dec | quote }}
+    key: {{ index $s.data "tls.key" | b64dec | quote }}
+    {{- with (index $s.data "ca.crt") }}
+    caCertificate: {{ . | b64dec | quote }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+{{- end }}

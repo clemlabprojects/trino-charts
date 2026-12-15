@@ -1,0 +1,45 @@
+{{- /* PostgreSQL clusters run by the CloudNativePG operator: one for Admin (<fullname>-db), one for KMS (<fullname>-kms-db).
+       The operator creates the database and its owner, the volume and the Secret <name>-app with the owner's password.
+       keepOnUninstall leaves the cluster, its volume and data in place when the release is uninstalled. */ -}}
+{{- $registry := trimSuffix "/" (default "registry.clemlab.com/clemlabprojects" .Values.global.imageRegistry) -}}
+{{- range $suffix, $p := dict "db" .Values.persistence "kms-db" .Values.kms.persistence }}
+{{- if and $p.cnpg.enabled (or (eq $suffix "db") $.Values.kms.enabled) }}
+{{- $c := $p.cnpg }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "ranger.cnpg.name" (dict "ctx" $ "suffix" $suffix) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "ranger.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ ternary "database" "kms-database" (eq $suffix "db") }}
+  {{- if $c.keepOnUninstall }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  instances: {{ $c.instances }}
+  imageName: {{ default (printf "%s/cnpg-postgresql:%s" $registry $c.imageTag) $c.imageName | quote }}
+  {{- $secrets := concat (default (list) $.Values.global.imagePullSecrets) (default (list) $.Values.imagePullSecrets) }}
+  {{- if $secrets }}
+  imagePullSecrets:
+    {{- range $secrets }}
+    - name: {{ ternary . (get (ternary (dict) . (kindIs "string" .)) "name") (kindIs "string" .) }}
+    {{- end }}
+  {{- end }}
+  bootstrap:
+    initdb:
+      database: {{ $c.database }}
+      owner: {{ $c.owner }}
+  storage:
+    size: {{ $c.storage.size }}
+    {{- with $c.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  {{- with $c.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}
