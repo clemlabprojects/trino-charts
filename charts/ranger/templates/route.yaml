@@ -1,6 +1,6 @@
 {{- /* OpenShift Route to Admin (UI, REST). edge: the router terminates TLS with the ingress certificate Secret when given.
        passthrough: TLS reaches Admin itself, which two-way SSL from outside the cluster needs. */ -}}
-{{- if and (eq (include "ranger.route.enabled" .) "true") .Values.ingress.host (not .Values.ingress.enabled) }}
+{{- if eq (include "ranger.route.enabled" .) "true" }}
 {{- $passthrough := eq .Values.route.termination "passthrough" -}}
 apiVersion: route.openshift.io/v1
 kind: Route
@@ -15,7 +15,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  host: {{ .Values.ingress.host }}
+  host: {{ required "ingress.host is required when the ingress is on" (include "ranger.ingress.host" .) }}
   to:
     kind: Service
     name: {{ include "ranger.admin.serviceName" . }}

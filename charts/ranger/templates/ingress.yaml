@@ -1,4 +1,4 @@
-{{- if .Values.ingress.enabled }}
+{{- if and (eq (include "ranger.true" .Values.ingress.enabled) "true") (ne (include "ranger.route.enabled" .) "true") }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -23,7 +23,7 @@ spec:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    - host: {{ required "ingress.host is required with the ingress on" .Values.ingress.host }}
+    - host: {{ required "ingress.host is required with the ingress on" (include "ranger.ingress.host" .) }}
       http:
         paths:
           - path: /

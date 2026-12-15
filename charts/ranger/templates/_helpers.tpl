@@ -125,27 +125,38 @@ imagePullSecrets:
 {{- end -}}
 {{- end -}}
 
+{{/* Hostname of Admin: ingress.host, or the first ingress.hosts entry (what KDPS's ingress and certificate steps write) */}}
+{{- define "ranger.ingress.host" -}}
+{{- if .Values.ingress.host -}}
+{{- .Values.ingress.host -}}
+{{- else if .Values.ingress.hosts -}}
+{{- $h := first .Values.ingress.hosts -}}
+{{- ternary $h (get (ternary (dict) $h (kindIs "string" $h)) "host") (kindIs "string" $h) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* A boolean value that may arrive as text ("true"/"false") from KDPS bindings */}}
+{{- define "ranger.true" -}}{{ ternary "true" "false" (eq (toString .) "true") }}{{- end -}}
+
 {{- define "ranger.admin.externalUrl" -}}
 {{- if .Values.admin.externalUrl -}}
 {{- .Values.admin.externalUrl -}}
-{{- else if and (or .Values.ingress.enabled (eq (include "ranger.route.enabled" .) "true")) .Values.ingress.host -}}
-{{- printf "https://%s" .Values.ingress.host -}}
+{{- else if and (eq (include "ranger.true" .Values.ingress.enabled) "true") (include "ranger.ingress.host" .) -}}
+{{- printf "https://%s" (include "ranger.ingress.host" .) -}}
 {{- else -}}
 {{- include "ranger.admin.internalUrl" . -}}
 {{- end -}}
 {{- end -}}
 
+{{/* OpenShift: Routes instead of the Ingress (ingress.enabled + route.enabled on a cluster serving route.openshift.io/v1),
+     as the Polaris and Trino charts do */}}
 {{- define "ranger.route.enabled" -}}
-{{- $r := toString .Values.route.enabled -}}
-{{- if eq $r "auto" -}}
-{{- ternary "true" "false" (.Capabilities.APIVersions.Has "route.openshift.io/v1") -}}
-{{- else -}}
-{{- ternary "true" "false" (eq $r "true") -}}
-{{- end -}}
+{{- ternary "true" "false" (and (eq (include "ranger.true" .Values.ingress.enabled) "true") (ne (toString .Values.route.enabled) "false") (.Capabilities.APIVersions.Has "route.openshift.io/v1")) -}}
 {{- end -}}
 
 {{/* Kerberos (outbound only: Admin reading audit from a Kerberized Solr) */}}
-{{- define "ranger.kerberos.enabled" -}}{{ ternary "true" "false" (and .Values.global.security.kerberos.enabled .Values.admin.audit.enabled .Values.admin.audit.solr.kerberos) }}{{- end -}}
+{{- define "ranger.audit.enabled" -}}{{ include "ranger.true" .Values.admin.audit.enabled }}{{- end -}}
+{{- define "ranger.kerberos.enabled" -}}{{ ternary "true" "false" (and (eq (include "ranger.true" .Values.global.security.kerberos.enabled) "true") (eq (include "ranger.audit.enabled" .) "true") (eq (include "ranger.true" .Values.admin.audit.solr.kerberos) "true")) }}{{- end -}}
 {{- define "ranger.keytabPath" -}}
 {{- printf "%s/%s" .Values.global.security.kerberos.keytab.mountPath .Values.global.security.kerberos.keytab.secretDataKey -}}
 {{- end -}}

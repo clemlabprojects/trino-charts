@@ -12,7 +12,8 @@
       (include "ranger.secretEnv" (dict "name" "RANGER_USERSYNC_PASSWORD" "secret" $pw "key" $k.usersync))
       (include "ranger.secretEnv" (dict "name" "RANGER_TAGSYNC_PASSWORD" "secret" $pw "key" $k.tagsync)) -}}
 {{- if has $auth (list "ldap" "ad") }}
-{{- $ref := include "ranger.credentialRef" (dict "ctx" . "ref" $a.authentication.ldap.bindPasswordSecret "key" "admin-ldap-bind-password") | fromYaml -}}
+{{- $signIn := ternary .Values.global.security.auth.ad .Values.global.security.auth.ldap (eq $auth "ad") -}}
+{{- $ref := include "ranger.credentialRef" (dict "ctx" . "ref" $signIn.bindPasswordSecret "key" "admin-ldap-bind-password") | fromYaml -}}
 {{- $env = append $env (include "ranger.secretEnv" (dict "name" "LDAP_BIND_PASSWORD" "secret" $ref.name "key" $ref.key)) -}}
 {{- end }}
 {{- $volumes := "" -}}

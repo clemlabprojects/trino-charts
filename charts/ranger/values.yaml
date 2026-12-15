@@ -36,9 +36,36 @@ global:
         needsKeytabLabelKey: security.clemlab.com/needs-keytab
         serviceLabelKey: security.clemlab.com/service
     # Sign-in to the Ranger UI. Ranger has no OIDC sign-in of its own (its SSO is KnoxSSO, added later):
-    # none = Ranger's own users; ldap / ad = the security profile's directory (admin.authentication below).
+    # none = Ranger's own users; ldap / ad = the security profile's sign-in directory (ldap / ad below).
     auth:
       mode: none
+      # Filled by the KDPS security profile (the same paths for every KDPS chart).
+      ldap:
+        url: "" # ldaps://ldap.example.com:636
+        bindDn: ""
+        bindPassword: ""
+        # Secret holding the bind password instead of bindPassword
+        bindPasswordSecret:
+          name: ""
+          key: bind-password
+        userDnTemplate: "" # uid={0},cn=users,cn=accounts,dc=example,dc=com
+        userSearchFilter: "(uid={0})"
+        baseDn: ""
+        groupSearchBase: ""
+        groupSearchFilter: ""
+        groupRdnAttribute: cn
+        referral: ignore
+      ad:
+        url: ""
+        domain: ""
+        baseDn: ""
+        bindDn: ""
+        bindPassword: ""
+        bindPasswordSecret:
+          name: ""
+          key: bind-password
+        userSearchFilter: "(sAMAccountName={0})"
+        referral: ignore
     tls:
       # Trust bundle for outbound TLS (LDAPS, Solr, Atlas): a JKS truststore Secret.
       enabled: false
@@ -129,29 +156,6 @@ admin:
   # External address of Admin (UI, plugins outside the cluster). Empty: https://<ingress.host> when the ingress is on,
   # else the in-cluster Service.
   externalUrl: ""
-  # Sign-in to the UI: the security profile's directory (global.security.auth.mode ldap | ad).
-  authentication:
-    ldap:
-      url: "" # ldaps://ldap.example.com:636
-      baseDn: ""
-      bindDn: ""
-      bindPassword: ""
-      bindPasswordSecret:
-        name: ""
-        key: bind-password
-      userDnPattern: "uid={0},cn=users,cn=accounts,dc=example,dc=com"
-      userSearchFilter: "(uid={0})"
-      groupSearchBase: ""
-      groupSearchFilter: "(member=uid={0},cn=users,cn=accounts,dc=example,dc=com)"
-      groupRoleAttribute: cn
-      referral: ignore
-    ad:
-      domain: ""
-      url: ""
-      baseDn: ""
-      bindDn: ""
-      userSearchFilter: "(sAMAccountName={0})"
-      referral: ignore
   # Audit: Ranger Admin's audit page reads the events plugins write to Solr (ranger_audits). Kerberized Solr: the
   # release's keytab (global.security.kerberos), outbound only.
   audit:
@@ -160,7 +164,8 @@ admin:
       urls: "" # http://solr.example.com:8886/solr/ranger_audits
       zookeepers: ""
       collection: ranger_audits
-      kerberos: false
+      # Read audit with the release's keytab when global.security.kerberos is on (outbound only).
+      kerberos: true
   # Extra install.properties settings (key: value) and XML properties ({file: {key: value}}), applied last.
   installProperties: {}
   siteOverrides: {}
@@ -345,10 +350,12 @@ ingress:
   className: ""
   annotations: {}
   host: ""
+  # What KDPS writes instead of host: [{host: ranger.example.com, paths: [...]}]
+  hosts: []
   tls: []
-# OpenShift Route instead of an Ingress (auto: when the cluster serves route.openshift.io).
+# On OpenShift, Routes instead of the Ingress when the ingress is on (false: the Ingress anyway).
 route:
-  enabled: auto # auto | true | false
+  enabled: true
   # edge: the router terminates TLS (UI, REST with a password). passthrough: TLS reaches Admin (two-way SSL from
   # outside the cluster; needs admin.https.enabled).
   termination: edge

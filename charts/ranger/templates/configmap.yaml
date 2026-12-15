@@ -30,9 +30,9 @@ data:
     keyadmin_password=${RANGER_KEYADMIN_PASSWORD}
     rangerUsersync_password=${RANGER_USERSYNC_PASSWORD}
     rangerTagsync_password=${RANGER_TAGSYNC_PASSWORD}
-    {{- if $a.audit.enabled }}
+    {{- if eq (include "ranger.audit.enabled" .) "true" }}
     audit_store=solr
-    audit_solr_urls={{ required "admin.audit.solr.urls is required with audit on" $a.audit.solr.urls }}
+    audit_solr_urls={{ $a.audit.solr.urls }}
     audit_solr_zookeepers={{ $a.audit.solr.zookeepers }}
     audit_solr_collection_name={{ $a.audit.solr.collection }}
     audit_solr_bootstrap_enabled=false
@@ -49,23 +49,23 @@ data:
     policymgr_http_enabled=true
     {{- end }}
     {{- if eq $auth "ldap" }}
-    {{- $l := $a.authentication.ldap }}
+    {{- $l := .Values.global.security.auth.ldap }}
     authentication_method=LDAP
-    xa_ldap_url={{ required "admin.authentication.ldap.url is required with ldap sign-in" $l.url }}
-    xa_ldap_userDNpattern={{ $l.userDnPattern }}
+    xa_ldap_url={{ required "global.security.auth.ldap.url is required with ldap sign-in" $l.url }}
+    xa_ldap_userDNpattern={{ $l.userDnTemplate }}
     xa_ldap_groupSearchBase={{ $l.groupSearchBase }}
     xa_ldap_groupSearchFilter={{ $l.groupSearchFilter }}
-    xa_ldap_groupRoleAttribute={{ $l.groupRoleAttribute }}
+    xa_ldap_groupRoleAttribute={{ $l.groupRdnAttribute }}
     xa_ldap_base_dn={{ $l.baseDn }}
     xa_ldap_bind_dn={{ $l.bindDn }}
     xa_ldap_bind_password=${LDAP_BIND_PASSWORD}
     xa_ldap_referral={{ $l.referral }}
     xa_ldap_userSearchFilter={{ $l.userSearchFilter }}
     {{- else if eq $auth "ad" }}
-    {{- $d := $a.authentication.ad }}
+    {{- $d := .Values.global.security.auth.ad }}
     authentication_method=ACTIVE_DIRECTORY
     xa_ldap_ad_domain={{ $d.domain }}
-    xa_ldap_ad_url={{ required "admin.authentication.ad.url is required with ad sign-in" $d.url }}
+    xa_ldap_ad_url={{ required "global.security.auth.ad.url is required with ad sign-in" $d.url }}
     xa_ldap_ad_base_dn={{ $d.baseDn }}
     xa_ldap_ad_bind_dn={{ $d.bindDn }}
     xa_ldap_ad_bind_password=${LDAP_BIND_PASSWORD}
