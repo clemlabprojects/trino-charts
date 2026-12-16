@@ -56,7 +56,17 @@ data:
     {{- $l := .Values.global.security.auth.ldap }}
     authentication_method=LDAP
     xa_ldap_url={{ required "global.security.auth.ldap.url is required with ldap sign-in" $l.url }}
-    xa_ldap_userDNpattern={{ $l.userDnTemplate }}
+    {{- /* Never empty: Ranger first binds with this pattern, and an empty DN is an anonymous bind most LDAP servers
+           (FreeIPA / 389 DS, OpenLDAP) accept with any password, which would sign anyone in. */}}
+    {{- $userBase := $l.userSearchBase | default $l.baseDn }}
+    {{- if and (not $l.userDnTemplate) (not $userBase) }}
+    {{- fail "ldap sign-in needs global.security.auth.ldap.userDnTemplate, userSearchBase or baseDn" }}
+    {{- end }}
+    {{- $dnPattern := $l.userDnTemplate | default (printf "%s={0},%s" ($l.userNameAttribute | default "uid") $userBase) }}
+    {{- if not (contains "{0}" $dnPattern) }}
+    {{- fail "global.security.auth.ldap.userDnTemplate must contain {0}" }}
+    {{- end }}
+    xa_ldap_userDNpattern={{ $dnPattern }}
     xa_ldap_groupSearchBase={{ $l.groupSearchBase }}
     xa_ldap_groupSearchFilter={{ $l.groupSearchFilter }}
     xa_ldap_groupRoleAttribute={{ $l.groupRdnAttribute }}
