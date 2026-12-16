@@ -85,6 +85,20 @@ data:
     {{- range $k, $v := $a.installProperties }}
     {{ $k }}={{ $v }}
     {{- end }}
+  {{- if eq (include "ranger.kerberos.enabled" .) "true" }}
+  # Passed to the Admin JVM (java.security.auth.login.config): the ZooKeeper client of the Solr
+  # audit connection logs in from its "Client" section. Without a file, Ranger points the JVM at
+  # /dev/null and ZooKeeper connects unauthenticated.
+  admin-jaas.conf: |
+    Client {
+      com.sun.security.auth.module.Krb5LoginModule required
+      useKeyTab=true
+      storeKey=true
+      useTicketCache=false
+      keyTab="{{ include "ranger.keytabPath" . }}"
+      principal="{{ $krb.principal }}";
+    };
+  {{- end }}
   admin--ranger-admin-site.xml.properties: |
     {{- if eq (include "ranger.kerberos.enabled" .) "true" }}
     # Audit from a Kerberized Solr, read with the release's keytab (outbound only: no inbound Kerberos on Admin)

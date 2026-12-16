@@ -1,6 +1,6 @@
 {{/* One Ranger component as a Deployment:
      dict "ctx" . "component" <admin|usersync|tagsync|kms> "c" <component values> "replicas" <n>
-          "env" <YAML list of the init container's Secret env> "volumes" <YAML> "mounts" <YAML>
+          "env" <YAML list of the init container's Secret env> "mainEnv" <YAML env of the main container> "volumes" <YAML> "mounts" <YAML>
           "ports" <YAML> "probes" <YAML> "kerberos" <bool> */}}
 {{- define "ranger.deployment" -}}
 {{- $ctx := .ctx -}}
@@ -79,9 +79,14 @@ spec:
           imagePullPolicy: {{ $ctx.Values.image.pullPolicy }}
           securityContext:
             {{- toYaml $ctx.Values.containerSecurityContext | nindent 12 }}
-          {{- with $c.extraEnv }}
+          {{- if or .mainEnv $c.extraEnv }}
           env:
+            {{- with .mainEnv }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with $c.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           {{- with .ports }}
           ports:

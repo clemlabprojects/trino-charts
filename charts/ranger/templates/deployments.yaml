@@ -28,13 +28,19 @@
 {{- $mounts = printf "%s- name: admin-truststore\n  mountPath: /etc/security/ranger-admin/truststore\n  readOnly: true\n" $mounts -}}
 {{- end }}
 {{- end }}
+{{- $mainEnv := "" -}}
+{{- if eq (include "ranger.kerberos.enabled" .) "true" }}
+{{- $volumes = printf "%s- name: admin-jaas\n  configMap:\n    name: %s-config\n    items:\n      - key: admin-jaas.conf\n        path: jaas.conf\n" $volumes (include "ranger.fullname" .) -}}
+{{- $mounts = printf "%s- name: admin-jaas\n  mountPath: /etc/ranger-jaas\n  readOnly: true\n" $mounts -}}
+{{- $mainEnv = "- name: JAVA_OPTS\n  value: -Djava.security.auth.login.config=/etc/ranger-jaas/jaas.conf\n" -}}
+{{- end }}
 {{- with $a.extraVolumes }}{{ $volumes = printf "%s%s\n" $volumes (toYaml .) }}{{ end }}
 {{- with $a.extraVolumeMounts }}{{ $mounts = printf "%s%s\n" $mounts (toYaml .) }}{{ end }}
 {{- $ports := printf "- name: http\n  containerPort: 6080\n- name: https\n  containerPort: 6182\n" -}}
 {{- $probePort := ternary "https" "http" $a.https.enabled -}}
 {{- $scheme := ternary "HTTPS" "HTTP" $a.https.enabled -}}
 {{- $probes := printf "readinessProbe:\n  httpGet:\n    path: /login.jsp\n    port: %s\n    scheme: %s\n  initialDelaySeconds: %v\n  periodSeconds: %v\n  failureThreshold: %v\nlivenessProbe:\n  tcpSocket:\n    port: %s\n  initialDelaySeconds: %v\n  periodSeconds: %v\n  failureThreshold: %v\n" $probePort $scheme $a.readinessProbe.initialDelaySeconds $a.readinessProbe.periodSeconds $a.readinessProbe.failureThreshold $probePort $a.livenessProbe.initialDelaySeconds $a.livenessProbe.periodSeconds $a.livenessProbe.failureThreshold -}}
-{{ include "ranger.deployment" (dict "ctx" . "component" "admin" "c" $a "replicas" $a.replicas "env" (join "\n" $env) "volumes" $volumes "mounts" $mounts "ports" $ports "probes" $probes "kerberos" (eq (include "ranger.kerberos.enabled" .) "true")) }}
+{{ include "ranger.deployment" (dict "ctx" . "component" "admin" "c" $a "replicas" $a.replicas "env" (join "\n" $env) "volumes" $volumes "mounts" $mounts "mainEnv" $mainEnv "ports" $ports "probes" $probes "kerberos" (eq (include "ranger.kerberos.enabled" .) "true")) }}
 {{- /* ---------------------------------------------------------------- UserSync */ -}}
 {{- if .Values.usersync.enabled }}
 {{- $u := .Values.usersync -}}
