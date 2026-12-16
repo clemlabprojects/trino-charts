@@ -31,7 +31,11 @@ jobs:
           version: v3.19.0
 
       - name: Install yq
-        uses: mikefarah/yq@v4.48.1
+        run: |
+          sudo curl -fsSL --retry 5 --retry-all-errors -o /usr/local/bin/yq \
+            https://github.com/mikefarah/yq/releases/download/v4.48.1/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+          yq --version
 
       - name: Extract chart name & version
         id: meta
