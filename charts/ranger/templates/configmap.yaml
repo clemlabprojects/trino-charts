@@ -32,8 +32,12 @@ data:
     rangerTagsync_password=${RANGER_TAGSYNC_PASSWORD}
     {{- if eq (include "ranger.audit.enabled" .) "true" }}
     audit_store=solr
-    audit_solr_urls={{ $a.audit.solr.urls }}
-    audit_solr_zookeepers={{ $a.audit.solr.zookeepers }}
+    {{- if and (not $a.audit.solr.urls) (not $a.audit.solr.zookeepers) }}
+    {{- fail "admin.audit.enabled needs admin.audit.solr.zookeepers (SolrCloud) or admin.audit.solr.urls" }}
+    {{- end }}
+    {{- /* setup.sh refuses an empty URL; Ranger reads NONE as unset and uses the ZooKeeper quorum */}}
+    audit_solr_urls={{ $a.audit.solr.urls | default "NONE" }}
+    audit_solr_zookeepers={{ $a.audit.solr.zookeepers | default "NONE" }}
     audit_solr_collection_name={{ $a.audit.solr.collection }}
     audit_solr_bootstrap_enabled=false
     {{- else }}

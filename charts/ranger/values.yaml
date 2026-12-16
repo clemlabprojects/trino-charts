@@ -161,8 +161,9 @@ admin:
   audit:
     enabled: false
     solr:
+      # One of the two is required; the ZooKeeper quorum wins when both are set.
       urls: "" # http://solr.example.com:8886/solr/ranger_audits
-      zookeepers: ""
+      zookeepers: "" # zk1:2181,zk2:2181/infra-solr
       collection: ranger_audits
       # Read audit with the release's keytab when global.security.kerberos is on (outbound only).
       kerberos: true
