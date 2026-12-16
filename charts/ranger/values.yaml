@@ -233,6 +233,8 @@ usersync:
   affinity: {}
   source: ldap # ldap | unix
   intervalMinutes: 5
+  # Set by KDPS: revision of the bind password it keeps in <release>-kdps-usersync (a new one restarts UserSync).
+  directoryRevision: ""
   ldap:
     url: ""
     bindDn: ""

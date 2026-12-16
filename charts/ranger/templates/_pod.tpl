@@ -39,6 +39,10 @@ spec:
       annotations:
         # a changed configuration restarts the pod
         checksum/config: {{ include (print $ctx.Template.BasePath "/configmap.yaml") $ctx | sha256sum }}
+        {{- with $c.directoryRevision }}
+        # revision of the directory credentials KDPS keeps in a Secret: a new bind password restarts the pod
+        ambari.clemlab.com/directory-revision: {{ . | quote }}
+        {{- end }}
         {{- with $c.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
