@@ -15,17 +15,25 @@ global:
     adminGroups: ""
 
     auth:
-      mode: basic   # basic | ldap | oidc
+      mode: basic   # basic | ldap | ad (Active Directory, run as LDAP) | oidc
       # An existing Secret holding the LDAP bind password (key `bind-password`) and the inline OIDC client secret (key
       # `oidc-client-secret`), e.g. written by KDPS for a GitOps deploy: those secrets then stay out of the values, and
       # <fullname>-credentials no longer holds them. Same keys as the Trino and Superset charts.
       existingSecret: ""
+      # LDAP sign-in. host, port, isSsl, userBaseDn and groupBaseDn may stay empty when the values of a KDPS security
+      # profile are given instead, as for every KDPS chart: ldap.url (ldap://host:389 or ldaps://host:636), ldap.baseDn,
+      # ldap.userSearchBase, ldap.groupSearchBase; with an Active Directory profile, ad.url, ad.baseDn, ad.bindDn and
+      # ad.bindPassword (the user name attribute then defaults to sAMAccountName, the group class to "group").
       ldap:
         host: ""
         port: 389
+        url: ""
+        baseDn: ""
         bindDn: ""
         bindPassword: ""
         userBaseDn: ""
+        userSearchBase: ""
+        groupSearchBase: ""
         userSearchFilter: "(uid={0})"
         groupBaseDn: ""
         groupSearchFilter: "(member={0})"
@@ -40,6 +48,11 @@ global:
         lookupType: "SEARCH"   # SEARCH | BIND
         startTls: false
         isSsl: false
+      ad:
+        url: ""
+        baseDn: ""
+        bindDn: ""
+        bindPassword: ""
       oidc:
         # issuerUrl injected by Ambari dynamicValues (AMBARI_OIDC_ISSUER_URL)
         issuerUrl: ""

@@ -29,7 +29,7 @@ data:
   AUTHENTICATION_PROVIDER: {{ include "openmetadata.authProvider" . | quote }}
   AUTHENTICATION_JWT_PRINCIPAL_CLAIMS: {{ .Values.openmetadata.config.authentication.jwtPrincipalClaims | toJson | quote }}
 
-  {{- if eq .Values.global.security.auth.mode "oidc" }}
+  {{- if eq (include "openmetadata.authMode" .) "oidc" }}
   {{- $oidc := .Values.global.security.auth.oidc }}
   AUTHENTICATION_AUTHORITY: {{ $oidc.issuerUrl | quote }}
   AUTHENTICATION_PUBLIC_KEYS: {{ printf "[%q]" (include "openmetadata.oidcPublicKeyUrl" .) | quote }}
@@ -45,22 +45,22 @@ data:
   OIDC_SCOPE: {{ $oidc.scopes | default "openid email profile" | quote }}
   OIDC_DISCOVERY_URI: {{ printf "%s/.well-known/openid-configuration" $oidc.issuerUrl | quote }}
   OIDC_CALLBACK: {{ .Values.openmetadata.config.authentication.callbackUrl | quote }}
-  {{- else if eq .Values.global.security.auth.mode "ldap" }}
-  {{- $ldap := .Values.global.security.auth.ldap }}
+  {{- else if eq (include "openmetadata.authMode" .) "ldap" }}
+  {{- $ldap := include "openmetadata.ldap" . | fromYaml }}
   # The names are the ones conf/openmetadata.yaml reads for authenticationConfiguration.ldapConfiguration.
   # The server looks a user up by e-mail (the mail attribute) under the user base DN, then binds as that
   # user; it knows neither a search filter nor STARTTLS, so those two chart values are not passed on.
-  AUTHENTICATION_LDAP_HOST: {{ $ldap.host | quote }}
+  AUTHENTICATION_LDAP_HOST: {{ required "LDAP sign-in needs the directory's address: global.security.auth.ldap.host, or ldap.url / ad.url from the security profile" $ldap.host | quote }}
   AUTHENTICATION_LDAP_PORT: {{ $ldap.port | toString | quote }}
-  AUTHENTICATION_USER_LOOKUP_BASEDN: {{ $ldap.userBaseDn | quote }}
+  AUTHENTICATION_USER_LOOKUP_BASEDN: {{ required "LDAP sign-in needs the user base DN: global.security.auth.ldap.userBaseDn, or ldap.baseDn / ad.baseDn from the security profile" $ldap.userBaseDn | quote }}
   AUTHENTICATION_GROUP_LOOKUP_BASEDN: {{ $ldap.groupBaseDn | quote }}
-  AUTHENTICATION_USER_MAIL_ATTR: {{ $ldap.mailAttribute | default "mail" | quote }}
-  AUTHENTICATION_USER_NAME_ATTR: {{ $ldap.usernameAttribute | default "uid" | quote }}
+  AUTHENTICATION_USER_MAIL_ATTR: {{ $ldap.mailAttribute | quote }}
+  AUTHENTICATION_USER_NAME_ATTR: {{ $ldap.usernameAttribute | quote }}
   # Substituted as it is into a YAML file: a bare * would be read as an alias, hence the inner quotes.
-  AUTHENTICATION_USER_ALL_ATTR: {{ printf "%q" ($ldap.allAttribute | default "*") | quote }}
-  AUTHENTICATION_USER_GROUP_ATTR: {{ $ldap.groupAttribute | default "objectClass" | quote }}
-  AUTHENTICATION_USER_GROUP_ATTR_VALUE: {{ $ldap.groupAttributeValue | default "groupOfNames" | quote }}
-  AUTHENTICATION_USER_GROUP_MEMBER_ATTR: {{ $ldap.groupMemberAttribute | default "member" | quote }}
+  AUTHENTICATION_USER_ALL_ATTR: {{ printf "%q" $ldap.allAttribute | quote }}
+  AUTHENTICATION_USER_GROUP_ATTR: {{ $ldap.groupAttribute | quote }}
+  AUTHENTICATION_USER_GROUP_ATTR_VALUE: {{ $ldap.groupAttributeValue | quote }}
+  AUTHENTICATION_USER_GROUP_MEMBER_ATTR: {{ $ldap.groupMemberAttribute | quote }}
   AUTHENTICATION_LDAP_SSL_ENABLED: {{ $ldap.isSsl | toString | quote }}
   {{- end }}
 

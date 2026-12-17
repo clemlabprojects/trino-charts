@@ -1,5 +1,5 @@
 {{- $oidc := .Values.global.security.auth.oidc -}}
-{{- $mode := .Values.global.security.auth.mode | default "no-auth" -}}
+{{- $mode := include "openmetadata.authMode" . -}}
 {{- $useOidcSecretRef := and (eq $mode "oidc") (not (empty $oidc.secretRef.name)) -}}
 {{- $useOidcFallback  := and (eq $mode "oidc") (empty $oidc.secretRef.name) -}}
 {{- $useLdap := eq $mode "ldap" -}}
@@ -227,7 +227,7 @@ spec:
             # ── LDAP bind credentials ───────────────────────────────────────
             {{- if $useLdap }}
             - name: AUTHENTICATION_LOOKUP_ADMIN_DN
-              value: {{ .Values.global.security.auth.ldap.bindDn | quote }}
+              value: {{ (include "openmetadata.ldap" . | fromYaml).bindDn | quote }}
             - name: AUTHENTICATION_LOOKUP_ADMIN_PWD
               valueFrom:
                 secretKeyRef:

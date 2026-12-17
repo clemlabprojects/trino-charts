@@ -127,11 +127,59 @@ Accepts "oidc", "ldap", "none", "no-auth", or "basic".
 OpenMetadata 1.12+ removed the "no-auth" provider; "basic" is the equivalent default.
 */}}
 {{- define "openmetadata.authProvider" -}}
-{{- $mode := .Values.global.security.auth.mode | default "no-auth" -}}
+{{- $mode := include "openmetadata.authMode" . -}}
 {{- if eq $mode "oidc" -}}custom-oidc
 {{- else if eq $mode "ldap" -}}ldap
 {{- else -}}basic
 {{- end }}
+{{- end }}
+
+{{/*
+global.security.auth.mode as the templates test it: lower case, and "ad" (an Active Directory security profile) is
+LDAP for OpenMetadata.
+*/}}
+{{- define "openmetadata.authMode" -}}
+{{- $mode := .Values.global.security.auth.mode | default "no-auth" | toString | lower -}}
+{{- if eq $mode "ad" -}}ldap{{- else -}}{{ $mode }}{{- end -}}
+{{- end }}
+
+{{/*
+The LDAP settings OpenMetadata runs with, as YAML (read it with fromYaml). The chart's own values win
+(ldap.host, port, isSsl, userBaseDn, groupBaseDn); what they leave empty comes from the values every KDPS chart gets
+from a security profile: ldap.url, ldap.baseDn, ldap.userSearchBase, ldap.groupSearchBase, and for an Active Directory
+profile (mode "ad", or an ad.url with no LDAP address) ad.url, ad.baseDn, ad.bindDn, ad.bindPassword.
+*/}}
+{{- define "openmetadata.ldap" -}}
+{{- $auth := .Values.global.security.auth -}}
+{{- $l := $auth.ldap | default dict -}}
+{{- $ad := $auth.ad | default dict -}}
+{{- $isAd := or (eq (lower (toString $auth.mode)) "ad") (and (not $l.host) (not $l.url) (not (empty $ad.url))) -}}
+{{- $url := ternary $ad.url $l.url $isAd | default "" | toString | trim -}}
+{{- /* a profile may list several servers: the first one */ -}}
+{{- $url = regexFind "^[^ ,]+" $url -}}
+{{- $ssl := hasPrefix "ldaps://" (lower $url) -}}
+{{- $hostPort := regexReplaceAll "^[a-zA-Z]+://" $url "" | trimSuffix "/" -}}
+{{- $host := $l.host | default (regexReplaceAll ":[0-9]+$" $hostPort "") -}}
+{{- $urlPort := regexFind "[0-9]+$" (regexFind ":[0-9]+$" $hostPort) -}}
+{{- $port := ternary $l.port ($urlPort | default (ternary "636" "389" $ssl)) (not (empty $l.host)) -}}
+{{- $base := ternary $ad.baseDn $l.baseDn $isAd | default "" -}}
+{{- $userBase := $l.userBaseDn | default $l.userSearchBase | default $base -}}
+{{- $userAttr := $l.usernameAttribute | default "uid" -}}
+{{- $groupValue := $l.groupAttributeValue | default "groupOfNames" -}}
+host: {{ $host | quote }}
+port: {{ $port | toString | quote }}
+isSsl: {{ or (and (kindIs "bool" $l.isSsl) $l.isSsl) (eq (toString $l.isSsl) "true") (and (empty $l.host) $ssl) }}
+userBaseDn: {{ $userBase | quote }}
+groupBaseDn: {{ $l.groupBaseDn | default $l.groupSearchBase | default $userBase | quote }}
+bindDn: {{ ternary ($ad.bindDn | default $l.bindDn) $l.bindDn $isAd | default "" | quote }}
+bindPassword: {{ ternary ($ad.bindPassword | default $l.bindPassword) $l.bindPassword $isAd | default "" | quote }}
+mailAttribute: {{ $l.mailAttribute | default "mail" | quote }}
+{{- /* the chart defaults are a plain LDAP directory's: Active Directory names them otherwise */}}
+usernameAttribute: {{ ternary "sAMAccountName" $userAttr (and $isAd (eq $userAttr "uid")) | quote }}
+allAttribute: {{ $l.allAttribute | default "*" | quote }}
+groupAttribute: {{ $l.groupAttribute | default "objectClass" | quote }}
+groupAttributeValue: {{ ternary "group" $groupValue (and $isAd (eq $groupValue "groupOfNames")) | quote }}
+groupMemberAttribute: {{ $l.groupMemberAttribute | default "member" | quote }}
 {{- end }}
 
 {{/*
