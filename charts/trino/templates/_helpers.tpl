@@ -732,3 +732,21 @@ and keytab the audit writers log in with (ranger.audit.kerberos, set by KDPS on 
 {{- $k := dig "audit" "kerberos" (dict) .Values.ranger -}}
 {{- if and (eq .Values.accessControl.type "ranger") $k.principal $k.keytab -}}true{{- else -}}false{{- end -}}
 {{- end -}}
+
+{{/*
+The namespaces KEDA may run in, which reach the release's Prometheus (prometheus.networkPolicy.kedaNamespaces): where
+the KEDA chart installs it, and where OpenShift's Custom Metrics Autoscaler operator does.
+*/}}
+{{- define "trino.prometheus.kedaNamespaces" -}}
+{{- $given := .Values.prometheus.networkPolicy.kedaNamespaces -}}
+{{- if $given -}}
+{{- toYaml $given -}}
+{{- else -}}
+{{- toYaml (list "keda" "openshift-keda") -}}
+{{- end -}}
+{{- end }}
+
+{{/* Address of the release's Prometheus, for a KEDA prometheus trigger (serverAddress). */}}
+{{- define "trino.prometheus.serverAddress" -}}
+{{- printf "http://%s-prometheus.%s.svc:%v" (include "trino.fullname" .) .Release.Namespace .Values.prometheus.port -}}
+{{- end }}

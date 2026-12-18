@@ -1,0 +1,239 @@
+{{- /*
+A Prometheus server of this release, for worker autoscaling (KEDA) on a cluster where the kube-prometheus-stack
+is not wanted. It scrapes this release only, by DNS: the coordinator Service and the workers behind their headless
+Service. It never calls the Kubernetes API, so it has no Role and mounts no service-account token. The targets carry
+the labels a ServiceMonitor would give them (namespace, service), so the same KEDA queries work with either.
+*/ -}}
+{{- if .Values.prometheus.enabled }}
+{{- $p := .Values.prometheus -}}
+{{- $fullname := include "trino.fullname" . -}}
+{{- $name := printf "%s-prometheus" $fullname -}}
+{{- $coordinatorJmx := merge (deepCopy .Values.jmx.coordinator) (omit .Values.jmx "coordinator" "worker") -}}
+{{- $workerJmx := merge (deepCopy .Values.jmx.worker) (omit .Values.jmx "coordinator" "worker") -}}
+{{- /* Where the metrics are: the port given (an exporter loaded as a Java agent and exposed through
+       additionalExposedPorts), else the chart's exporter sidecar. */ -}}
+{{- $coordinatorPort := $p.metricsPort | default (ternary $coordinatorJmx.exporter.port "" (default false $coordinatorJmx.exporter.enabled)) -}}
+{{- $workerPort := $p.metricsPort | default (ternary $workerJmx.exporter.port "" (default false $workerJmx.exporter.enabled)) -}}
+{{- if not $coordinatorPort }}
+{{- fail "prometheus.enabled needs the coordinator's metrics: set prometheus.metricsPort to the port they are exposed on, or jmx.enabled and jmx.exporter.enabled" }}
+{{- end }}
+{{- $openshift := .Capabilities.APIVersions.Has "security.openshift.io/v1" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "trino.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: {{ $p.scrapeInterval }}
+      scrape_timeout: {{ $p.scrapeTimeout }}
+    scrape_configs:
+      - job_name: trino-coordinator
+        metrics_path: /metrics
+        static_configs:
+          - targets:
+              - {{ printf "%s.%s.svc:%v" $fullname .Release.Namespace $coordinatorPort | quote }}
+            labels:
+              namespace: {{ .Release.Namespace | quote }}
+              service: {{ $fullname | quote }}
+              component: coordinator
+      {{- if $workerPort }}
+      - job_name: trino-worker
+        metrics_path: /metrics
+        # One target per worker pod: the workers' Service is headless.
+        dns_sd_configs:
+          - names:
+              - {{ printf "%s-worker.%s.svc" $fullname .Release.Namespace | quote }}
+            type: A
+            port: {{ $workerPort }}
+            refresh_interval: {{ $p.scrapeInterval }}
+        relabel_configs:
+          - target_label: namespace
+            replacement: {{ .Release.Namespace | quote }}
+          - target_label: service
+            replacement: {{ printf "%s-worker" $fullname | quote }}
+          - target_label: component
+            replacement: worker
+      {{- end }}
+{{- if $p.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "trino.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with $p.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.persistence.size | quote }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "trino.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+spec:
+  replicas: 1
+  # One writer on the volume: the old pod goes before the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "trino.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: prometheus
+  template:
+    metadata:
+      labels:
+        {{- include "trino.labels" . | nindent 8 }}
+        app.kubernetes.io/component: prometheus
+      annotations:
+        # a changed scrape configuration restarts the pod
+        checksum/config: {{ printf "%s|%s|%v|%v|%v" $fullname .Release.Namespace $coordinatorPort $workerPort $p.scrapeInterval | sha256sum }}
+        {{- with $p.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      # It reads no Kubernetes object.
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        {{- if not $openshift }}
+        {{- /* On OpenShift the project gives the UID and the group of the volume. */}}
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prometheus
+          image: {{ include "trino.image" (dict "root" . "image" $p.image) }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time={{ $p.retention }}
+            {{- with $p.retentionSize }}
+            - --storage.tsdb.retention.size={{ . }}
+            {{- end }}
+            - --web.listen-address=:{{ $p.port }}
+          ports:
+            - name: http
+              containerPort: {{ $p.port }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+              readOnly: true
+            - name: data
+              mountPath: /prometheus
+      {{- with $p.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $p.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: data
+          {{- if $p.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $name }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "trino.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ $p.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "trino.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+{{- if $p.networkPolicy.enabled }}
+---
+{{- /* The server has no sign-in: only KEDA and the release's own namespace reach it. */}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "trino.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "trino.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: prometheus
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+        {{- range (include "trino.prometheus.kedaNamespaces" . | fromYamlArray) }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $p.port }}
+          protocol: TCP
+{{- end }}
+{{- end }}

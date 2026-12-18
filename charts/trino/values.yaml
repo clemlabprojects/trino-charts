@@ -1663,6 +1663,50 @@ ingress:
   #      - chart-example.local
   # ```
 
+# -- A Prometheus server of this release, for worker autoscaling (`server.keda`) where the kube-prometheus-stack is
+# not wanted. It scrapes this release only (coordinator and workers, by DNS: no access to the Kubernetes API) and
+# needs the Trino metrics (`jmx.exporter.enabled`, or `prometheus.metricsPort`). Point a KEDA `prometheus` trigger at
+# `http://<fullname>-prometheus.<namespace>.svc:9090`; the metrics carry the labels `namespace` and `service`, as
+# with a ServiceMonitor. One per release: nothing else reads it.
+prometheus:
+  enabled: false
+  image:
+    registry: ""                    # falls back to global.imageRegistry
+    repository: prometheus/prometheus
+    tag: "v3.7.1"
+    pullPolicy: IfNotPresent
+  port: 9090
+  # -- Port the Trino metrics are exposed on by the coordinator and the workers' Services. Empty: the port of the
+  # chart's exporter sidecar (`jmx.exporter.port`). Set it when the exporter is loaded as a Java agent and exposed
+  # through `additionalExposedPorts`.
+  metricsPort: ""
+  scrapeInterval: 15s
+  scrapeTimeout: 10s
+  # -- How long metrics are kept: autoscaling reads the last minutes only.
+  retention: 6h
+  # -- Optional cap on the size of the metrics, e.g. `1500MB` (keep it under `persistence.size`).
+  retentionSize: ""
+  persistence:
+    # -- Keep the metrics on a volume; `false` keeps them in the pod (lost at each restart).
+    enabled: true
+    size: 2Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  networkPolicy:
+    # -- The server has no sign-in: only the release's namespace and KEDA's reach it.
+    enabled: true
+    # -- Namespaces KEDA runs in. Empty: `keda` and `openshift-keda`.
+    kedaNamespaces: []
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+
 networkPolicy:
   # networkPolicy.enabled -- Set to true to enable Trino pod protection with a
   # [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).

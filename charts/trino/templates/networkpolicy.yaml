@@ -31,6 +31,18 @@ spec:
           namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Release.Namespace }}
+  {{- if .Values.prometheus.enabled }}
+    {{- /* The release's Prometheus scrapes the Trino pods' metrics. */}}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "trino.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: prometheus
+      {{- $jmx := merge (deepCopy .Values.jmx.coordinator) (omit .Values.jmx "coordinator" "worker") }}
+      ports:
+        - port: {{ .Values.prometheus.metricsPort | default $jmx.exporter.port }}
+          protocol: TCP
+  {{- end }}
   {{- with .Values.networkPolicy.ingress }}
     {{- toYaml . | nindent 4 }}
   {{- end }}
