@@ -1703,6 +1703,20 @@ prometheus:
     enabled: true
     # -- Namespaces KEDA runs in. Empty: `keda` and `openshift-keda`.
     kedaNamespaces: []
+  # -- Publishes the server's own pages outside the cluster: a Route on OpenShift (the router's certificate), an
+  # Ingress elsewhere. Off by default. There is NO sign-in in front of it, Prometheus has none: whoever reaches the
+  # address reads every metric of the release. The NetworkPolicy above then also lets the ingress controller in.
+  ingress:
+    enabled: false
+    host: ""
+    path: /
+    # -- Ingress only: its class, and a TLS Secret for the host (none: plain HTTP).
+    className: ""
+    tlsSecret: ""
+    annotations: {}
+    # -- Kubernetes only: the namespaces of the ingress controller, for the NetworkPolicy.
+    controllerNamespaces:
+      - ingress-nginx
   podAnnotations: {}
   nodeSelector: {}
   tolerations: []

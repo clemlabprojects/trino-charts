@@ -232,8 +232,93 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ . }}
         {{- end }}
+        {{- if $p.ingress.enabled }}
+        {{- /* The ingress: its controller's namespaces. On OpenShift the router's, whether it runs on the pod
+               network or on the host network. */}}
+        {{- if $openshift }}
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/host-network: ""
+        {{- else }}
+        {{- range $p.ingress.controllerNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
       ports:
         - port: {{ $p.port }}
           protocol: TCP
+{{- end }}
+{{- if $p.ingress.enabled }}
+{{- $host := required "prometheus.ingress.host is required with prometheus.ingress.enabled" $p.ingress.host }}
+{{- if and $.Values.route.enabled (.Capabilities.APIVersions.Has "route.openshift.io/v1") }}
+---
+{{- /* No sign-in in front of it: Prometheus has none. The router's own certificate serves it. */}}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "trino.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+  {{- with $p.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  host: {{ $host | quote }}
+  path: {{ $p.ingress.path | quote }}
+  to:
+    kind: Service
+    name: {{ $name }}
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None
+{{- else }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "trino.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+  {{- with $p.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $p.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $p.ingress.tlsSecret }}
+  tls:
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: {{ $p.ingress.path | quote }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port:
+                  name: http
+{{- end }}
 {{- end }}
 {{- end }}
