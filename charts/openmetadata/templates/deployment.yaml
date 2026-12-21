@@ -1,7 +1,5 @@
 {{- $oidc := .Values.global.security.auth.oidc -}}
 {{- $mode := include "openmetadata.authMode" . -}}
-{{- $useOidcSecretRef := and (eq $mode "oidc") (not (empty $oidc.secretRef.name)) -}}
-{{- $useOidcFallback  := and (eq $mode "oidc") (empty $oidc.secretRef.name) -}}
 {{- $useLdap := eq $mode "ldap" -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -125,23 +123,34 @@ spec:
                 echo "Waiting for PostgreSQL at $DB_HOST:$DB_PORT ..."; sleep 3
               done
               if [ -n "${AUTHENTICATION_CLIENT_TYPE}" ]; then
-                psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$OM_DATABASE" -c \
-                  "UPDATE openmetadata_settings
-                   SET json = json
-                     || jsonb_build_object(
-                          'clientType',   '${AUTHENTICATION_CLIENT_TYPE}',
-                          'responseType', '${AUTHENTICATION_RESPONSE_TYPE:-id_token}'
-                        )
-                     || jsonb_build_object(
-                          'oidcConfiguration',
-                          COALESCE(json -> 'oidcConfiguration', '{}'::jsonb)
-                          || jsonb_build_object(
-                               'callbackUrl',  '${OIDC_CALLBACK}',
-                               'serverUrl',    '${OM_URI}',
-                               'discoveryUri', '${OIDC_DISCOVERY_URI}'
-                             )
-                        )
-                   WHERE configtype = 'authenticationConfiguration';"
+                # Values go in as psql variables (:'name'), never spliced into the statement: a secret may hold a quote.
+                psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$OM_DATABASE" -v ON_ERROR_STOP=1 \
+                  -v ct="${AUTHENTICATION_CLIENT_TYPE}" -v rt="${AUTHENTICATION_RESPONSE_TYPE:-id_token}" \
+                  -v authority="${AUTHENTICATION_AUTHORITY}" -v keys="${AUTHENTICATION_PUBLIC_KEYS:-[]}" \
+                  -v pname="${CUSTOM_OIDC_AUTHENTICATION_PROVIDER_NAME}" -v cid="${AUTHENTICATION_CLIENT_ID}" \
+                  -v cb="${OIDC_CALLBACK}" -v su="${OM_URI}" -v du="${OIDC_DISCOVERY_URI}" -v scope="${OIDC_SCOPE}" \
+                  -v otype="${OIDC_TYPE}" -v oid="${OIDC_CLIENT_ID}" -v osecret="${OIDC_CLIENT_SECRET}" \
+                  -v meth="${OIDC_CLIENT_AUTH_METHOD}" -v nopkce="${OIDC_DISABLE_PKCE:-true}" \
+                  -v hasprompt="${OIDC_PROMPT_TYPE+yes}" -v prompt="${OIDC_PROMPT_TYPE}" \
+                  -v hasmaxage="${OIDC_MAX_AGE+yes}" -v maxage="${OIDC_MAX_AGE}" <<'SQL'
+              UPDATE openmetadata_settings
+              SET json = json
+                || jsonb_build_object('clientType', :'ct', 'responseType', :'rt', 'authority', :'authority',
+                                      'publicKeyUrls', (:'keys')::jsonb, 'providerName', :'pname', 'callbackUrl', :'cb')
+                || CASE WHEN :'cid' <> '' THEN jsonb_build_object('clientId', :'cid') ELSE '{}'::jsonb END
+                || jsonb_build_object('oidcConfiguration',
+                     COALESCE(json -> 'oidcConfiguration', '{}'::jsonb)
+                     || jsonb_build_object('callbackUrl', :'cb', 'serverUrl', :'su', 'discoveryUri', :'du',
+                                           'scope', :'scope', 'type', :'otype')
+                     || CASE WHEN :'ct' = 'confidential'
+                             THEN jsonb_build_object('id', :'oid', 'secret', :'osecret',
+                                                     'clientAuthenticationMethod', :'meth',
+                                                     'disablePkce', (:'nopkce')::boolean)
+                             ELSE '{}'::jsonb END
+                     || CASE WHEN :'hasprompt' = 'yes' THEN jsonb_build_object('prompt', :'prompt') ELSE '{}'::jsonb END
+                     || CASE WHEN :'hasmaxage' = 'yes' THEN jsonb_build_object('maxAge', :'maxage') ELSE '{}'::jsonb END)
+              WHERE configtype = 'authenticationConfiguration';
+              SQL
                 echo "Auth config synced: clientType=${AUTHENTICATION_CLIENT_TYPE} responseType=${AUTHENTICATION_RESPONSE_TYPE:-id_token}"
               else
                 echo "AUTHENTICATION_CLIENT_TYPE not set (non-OIDC mode), skipping auth sync."
@@ -155,6 +164,7 @@ spec:
                 secretKeyRef:
                   name: {{ include "openmetadata.dbPasswordSecretName" . }}
                   key: {{ include "openmetadata.dbPasswordSecretKey" . }}
+            {{- include "openmetadata.oidcClientEnv" . | nindent 12 }}
       containers:
         - name: openmetadata
           image: {{ include "openmetadata.resolveImage" (dict "root" . "image" .Values.image) }}
@@ -192,37 +202,7 @@ spec:
                   name: {{ include "openmetadata.dbPasswordSecretName" . }}
                   key: {{ include "openmetadata.dbPasswordSecretKey" . }}
 
-            # ── OIDC client credentials ─────────────────────────────────────
-            {{- if $useOidcSecretRef }}
-            - name: OIDC_CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $oidc.secretRef.name }}
-                  key: {{ $oidc.secretRef.clientIdKey }}
-            - name: AUTHENTICATION_CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $oidc.secretRef.name }}
-                  key: {{ $oidc.secretRef.clientIdKey }}
-            - name: OIDC_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $oidc.secretRef.name }}
-                  key: {{ $oidc.secretRef.clientSecretKey }}
-            - name: AUTHENTICATION_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $oidc.secretRef.name }}
-                  key: {{ $oidc.secretRef.clientSecretKey }}
-            {{- else if $useOidcFallback }}
-            - name: AUTHENTICATION_CLIENT_ID
-              value: {{ $oidc.clientId | quote }}
-            - name: AUTHENTICATION_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "openmetadata.authSecretName" . }}
-                  key: oidc-client-secret
-            {{- end }}
+            {{- include "openmetadata.oidcClientEnv" . | nindent 12 }}
 
             # ── LDAP bind credentials ───────────────────────────────────────
             {{- if $useLdap }}

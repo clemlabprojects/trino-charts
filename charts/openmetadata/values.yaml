@@ -63,6 +63,20 @@ global:
         # Discovery document — defaults to <issuerUrl>/.well-known/openid-configuration.
         # Override for a provider that serves it elsewhere (Oracle Access Manager: at the host's root).
         discoveryUri: ""
+        # How users sign in. public: the browser runs the sign-in; the provider must serve its discovery document under
+        # the issuer, allow cross-origin calls from this hostname and accept a client without a secret (Keycloak as
+        # KDPS registers it). confidential: the OpenMetadata server runs it with the client ID and secret; nothing but
+        # the redirect goes through the browser (Oracle Access Manager, or any provider that hands out a secret).
+        clientType: "public"
+        # confidential only. How the server presents the secret to the token endpoint: client_secret_basic or
+        # client_secret_post, one the provider's discovery document lists.
+        clientAuthMethod: "client_secret_basic"
+        # confidential only. Send a PKCE challenge (S256) with the sign-in.
+        pkce: true
+        # confidential only, optional: prompt (OpenMetadata's default "consent" asks for the credentials at every
+        # sign-in) and maxAge (default 0) of the authorization request.
+        # prompt: ""
+        # maxAge: ""
         # Display name shown on the OpenMetadata login button
         providerName: "SSO"
         # Ambari OIDC_CREATE_SECRET step writes client_id + client_secret here

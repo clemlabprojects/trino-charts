@@ -35,13 +35,30 @@ data:
   AUTHENTICATION_PUBLIC_KEYS: {{ printf "[%q]" (include "openmetadata.oidcPublicKeyUrl" .) | quote }}
   AUTHENTICATION_CALLBACK_URL: {{ .Values.openmetadata.config.authentication.callbackUrl | quote }}
   AUTHENTICATION_RESPONSE_TYPE: "code"
-  # custom-oidc always uses client-side oidc-client-ts (public flow).
-  # "confidential" is only for pac4j-backed providers (google/azure/okta);
-  # setting it for custom-oidc causes the frontend to call /api/v1/auth/login
-  # which OpenMetadata does not register for this provider → 404.
-  AUTHENTICATION_CLIENT_TYPE: "public"
+  {{- $confidential := eq (include "openmetadata.oidcClientType" .) "confidential" }}
+  # public: the browser runs the sign-in itself (oidc-client-ts): it reads the provider's discovery document under the
+  # issuer and redeems the code without a secret, so the provider must allow cross-origin calls and a public client.
+  # confidential: the OpenMetadata server runs it with the client ID and secret (/api/v1/auth/login, /callback); the
+  # browser is only redirected. For a provider that gives a client secret and no cross-origin access (Oracle Access
+  # Manager).
+  AUTHENTICATION_CLIENT_TYPE: {{ include "openmetadata.oidcClientType" . | quote }}
   CUSTOM_OIDC_AUTHENTICATION_PROVIDER_NAME: {{ $oidc.providerName | default "SSO" | quote }}
+  {{- if $confidential }}
+  OIDC_TYPE: "custom-oidc"
+  # OpenMetadata's own default is client_secret_post: when the provider's discovery document does not list the method,
+  # the server leaves /api/v1/auth/login unregistered (404 on "Sign in").
+  OIDC_CLIENT_AUTH_METHOD: {{ $oidc.clientAuthMethod | default "client_secret_basic" | quote }}
+  OIDC_DISABLE_PKCE: {{ eq (toString $oidc.pkce) "false" | quote }}
+  OIDC_SERVER_URL: {{ .Values.openmetadata.config.authentication.serverUrl | quote }}
+  {{- if hasKey $oidc "prompt" }}
+  OIDC_PROMPT_TYPE: {{ $oidc.prompt | quote }}
+  {{- end }}
+  {{- if hasKey $oidc "maxAge" }}
+  OIDC_MAX_AGE: {{ $oidc.maxAge | toString | quote }}
+  {{- end }}
+  {{- else }}
   OIDC_TYPE: {{ if $oidc.secretRef.name }}"confidential"{{ else }}"public"{{ end }}
+  {{- end }}
   OIDC_SCOPE: {{ $oidc.scopes | default "openid email profile" | quote }}
   # discoveryUri: for a provider whose discovery document is not under its issuer (Oracle Access Manager).
   OIDC_DISCOVERY_URI: {{ default (printf "%s/.well-known/openid-configuration" $oidc.issuerUrl) $oidc.discoveryUri | quote }}

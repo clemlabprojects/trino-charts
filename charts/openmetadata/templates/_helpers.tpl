@@ -135,6 +135,16 @@ OpenMetadata 1.12+ removed the "no-auth" provider; "basic" is the equivalent def
 {{- end }}
 
 {{/*
+How OpenMetadata signs users in with OIDC: "confidential" (the server runs the code flow with the client secret) when
+global.security.auth.oidc.clientType says so, else "public" (the browser runs it).
+*/}}
+{{- define "openmetadata.oidcClientType" -}}
+{{- $t := .Values.global.security.auth.oidc.clientType | default "public" | toString | lower -}}
+{{- if not (has $t (list "public" "confidential")) -}}{{- fail (printf "global.security.auth.oidc.clientType is %q: public or confidential" $t) -}}{{- end -}}
+{{- $t -}}
+{{- end }}
+
+{{/*
 global.security.auth.mode as the templates test it: lower case, and "ad" (an Active Directory security profile) is
 LDAP for OpenMetadata.
 */}}
@@ -331,5 +341,54 @@ Can be overridden by setting global.security.auth.oidc.jwksUri.
 {{- $oidc.jwksUri }}
 {{- else if $oidc.issuerUrl }}
 {{- printf "%s/protocol/openid-connect/certs" $oidc.issuerUrl }}
+{{- end }}
+{{- end }}
+
+{{/*
+The OIDC client ID and secret as container environment: of the OpenMetadata server, and of the step that writes the
+sign-in settings to the database.
+*/}}
+{{- define "openmetadata.oidcClientEnv" -}}
+{{- $oidc := .Values.global.security.auth.oidc -}}
+{{- $mode := include "openmetadata.authMode" . -}}
+# ── OIDC client credentials ─────────────────────────────────────
+{{- if and (eq $mode "oidc") (not (empty $oidc.secretRef.name)) }}
+- name: OIDC_CLIENT_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ $oidc.secretRef.name }}
+      key: {{ $oidc.secretRef.clientIdKey }}
+- name: AUTHENTICATION_CLIENT_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ $oidc.secretRef.name }}
+      key: {{ $oidc.secretRef.clientIdKey }}
+- name: OIDC_CLIENT_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ $oidc.secretRef.name }}
+      key: {{ $oidc.secretRef.clientSecretKey }}
+- name: AUTHENTICATION_CLIENT_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ $oidc.secretRef.name }}
+      key: {{ $oidc.secretRef.clientSecretKey }}
+{{- else if eq $mode "oidc" }}
+- name: AUTHENTICATION_CLIENT_ID
+  value: {{ $oidc.clientId | quote }}
+- name: AUTHENTICATION_CLIENT_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "openmetadata.authSecretName" . }}
+      key: oidc-client-secret
+{{- if eq (include "openmetadata.oidcClientType" .) "confidential" }}
+- name: OIDC_CLIENT_ID
+  value: {{ $oidc.clientId | quote }}
+- name: OIDC_CLIENT_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "openmetadata.authSecretName" . }}
+      key: oidc-client-secret
+{{- end }}
 {{- end }}
 {{- end }}
