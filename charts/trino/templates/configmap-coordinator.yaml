@@ -18,7 +18,16 @@ metadata:
      impersonate the end user. Defaults ON in oidc mode; key-file defaults to the Keycloak JWKS. */}}
 {{- $jwtCfg := $oidcCfg.jwt | default dict }}
 {{- $jwtEnabled := and (eq $authMode "oidc") (ne ($jwtCfg.enabled | toString) "false") }}
-{{- $jwtKeyFile := default (printf "%s/protocol/openid-connect/certs" (default "" $oidcCfg.issuerUrl)) $jwtCfg.keyFile }}
+{{- /* The provider's signing keys: jwksUri when the profile gives it (a provider that is not Keycloak), else the
+       Keycloak address under the issuer. */}}
+{{- $jwtKeyFile := default (default (printf "%s/protocol/openid-connect/certs" (default "" $oidcCfg.issuerUrl)) $oidcCfg.jwksUri) $jwtCfg.keyFile }}
+{{- /* Endpoints given explicitly: for a provider whose discovery document is not served under its issuer (Oracle
+       Access Manager: issuer https://host/oauth2, document at https://host/.well-known/openid-configuration), which
+       Trino refuses to read. All three of authorizationUrl, tokenUrl and jwksUri, or none. */}}
+{{- $oidcExplicit := or $oidcCfg.authorizationUrl $oidcCfg.tokenUrl }}
+{{- if and (eq $authMode "oidc") $oidcExplicit (not (and $oidcCfg.authorizationUrl $oidcCfg.tokenUrl $oidcCfg.jwksUri)) }}
+{{- fail "global.security.auth.oidc: authorizationUrl, tokenUrl and jwksUri go together (the provider's endpoints given explicitly): set all three, or none to let Trino read them from <issuerUrl>/.well-known/openid-configuration" }}
+{{- end }}
 {{- $jwtPrincipalField := default (default "preferred_username" $oidcCfg.userClaim) $jwtCfg.principalField }}
 {{- $kdpsSu := (.Values.kdps | default dict).serviceUser | default dict }}
 {{- $kdpsEnabled := eq ($kdpsSu.enabled | toString) "true" }}
@@ -124,12 +133,20 @@ data:
     web-ui.authentication.type=OAUTH2
     http-server.authentication.type=OAUTH2{{ if $jwtEnabled }},JWT{{ end }}{{ if $kdpsEnabled }},PASSWORD{{ end }}
     http-server.authentication.oauth2.issuer={{ $oidcCfg.issuerUrl }}
+    {{- if $oidcExplicit }}
+    http-server.authentication.oauth2.oidc.discovery=false
+    http-server.authentication.oauth2.auth-url={{ $oidcCfg.authorizationUrl }}
+    http-server.authentication.oauth2.token-url={{ $oidcCfg.tokenUrl }}
+    http-server.authentication.oauth2.jwks-url={{ $oidcCfg.jwksUri }}
+    {{- end }}
     {{- /* From the env, whichever source "trino.security.env" reads them from: the client's own Secret
            (secretRef, which wins), or the inline client id and the chart's credentials Secret. */}}
     {{- if or ($oidcCfg.secretRef | default dict).name $oidcCfg.clientId }}
     http-server.authentication.oauth2.client-id=${ENV:OIDC_CLIENT_ID}
     http-server.authentication.oauth2.client-secret=${ENV:OIDC_CLIENT_SECRET}
-    http-server.authentication.oauth2.additional-audiences=${ENV:OIDC_CLIENT_ID}
+    {{- /* The audience the provider puts in its access tokens, when it is not the client id (a resource server's
+           name, an application ID URI): without it Trino refuses the sign-in ("JWT aud claim rejected"). */}}
+    http-server.authentication.oauth2.additional-audiences=${ENV:OIDC_CLIENT_ID}{{ with $oidcCfg.audience }},{{ . }}{{ end }}
     {{- end }}
     http-server.authentication.oauth2.scopes={{ default "openid email profile" $oidcCfg.scopes }}
     {{- /* On unless set to false: a value missing from older values files means on. */}}

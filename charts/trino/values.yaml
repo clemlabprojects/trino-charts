@@ -95,6 +95,18 @@ global:
       existingSecret: ""
       oidc:
         issuerUrl: ""
+        # For a provider that is not Keycloak (Oracle Access Manager, say). All empty with Keycloak.
+        # jwksUri: where the provider publishes its signing keys (jwks_uri of its discovery document); empty:
+        #   <issuerUrl>/protocol/openid-connect/certs.
+        # authorizationUrl, tokenUrl (with jwksUri): the endpoints given explicitly, for a provider whose
+        #   discovery document is not served at <issuerUrl>/.well-known/openid-configuration or names another
+        #   issuer; Trino then reads no discovery document. All three, or none.
+        # audience: the audience of the access tokens the provider issues for this client, when it is not the
+        #   client id; accepted beside the client id.
+        jwksUri: ""
+        authorizationUrl: ""
+        tokenUrl: ""
+        audience: ""
         secretRef:
           name: ""               # set by OIDC_CREATE_SECRET step
           clientIdKey: "client_id"

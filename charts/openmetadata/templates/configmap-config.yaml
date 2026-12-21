@@ -43,7 +43,8 @@ data:
   CUSTOM_OIDC_AUTHENTICATION_PROVIDER_NAME: {{ $oidc.providerName | default "SSO" | quote }}
   OIDC_TYPE: {{ if $oidc.secretRef.name }}"confidential"{{ else }}"public"{{ end }}
   OIDC_SCOPE: {{ $oidc.scopes | default "openid email profile" | quote }}
-  OIDC_DISCOVERY_URI: {{ printf "%s/.well-known/openid-configuration" $oidc.issuerUrl | quote }}
+  # discoveryUri: for a provider whose discovery document is not under its issuer (Oracle Access Manager).
+  OIDC_DISCOVERY_URI: {{ default (printf "%s/.well-known/openid-configuration" $oidc.issuerUrl) $oidc.discoveryUri | quote }}
   OIDC_CALLBACK: {{ .Values.openmetadata.config.authentication.callbackUrl | quote }}
   {{- else if eq (include "openmetadata.authMode" .) "ldap" }}
   {{- $ldap := include "openmetadata.ldap" . | fromYaml }}

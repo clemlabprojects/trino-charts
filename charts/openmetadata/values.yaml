@@ -60,6 +60,9 @@ global:
         # JWKS URI — defaults to <issuerUrl>/protocol/openid-connect/certs (Keycloak).
         # Override for non-Keycloak providers.
         jwksUri: ""
+        # Discovery document — defaults to <issuerUrl>/.well-known/openid-configuration.
+        # Override for a provider that serves it elsewhere (Oracle Access Manager: at the host's root).
+        discoveryUri: ""
         # Display name shown on the OpenMetadata login button
         providerName: "SSO"
         # Ambari OIDC_CREATE_SECRET step writes client_id + client_secret here
