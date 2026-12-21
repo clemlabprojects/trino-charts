@@ -40,6 +40,10 @@ containers:
         value: {{ required "tagSync.ranger.url is required (KDPS resolves it from the context)" .Values.tagSync.ranger.url | quote }}
       - name: RANGER_SERVICE
         value: {{ required "tagSync.ranger.hiveService is required (the platform's Ranger service of type hive)" .Values.tagSync.ranger.hiveService | quote }}
+      - name: RANGER_TIMEOUT
+        value: {{ .Values.tagSync.rangerTimeoutSeconds | default 300 | quote }}
+      - name: TAG_BATCH
+        value: {{ .Values.tagSync.batchSize | default 200 | quote }}
       - name: RANGER_USER
         valueFrom:
           secretKeyRef:
@@ -81,7 +85,9 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      backoffLimit: 1
+      # A failed run is not retried at once: the next scheduled one runs again.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.tagSync.activeDeadlineSeconds | default 3600 }}
       template:
         metadata:
           labels: {{- include "openmetadata.tagPush.labels" . | nindent 12 }}

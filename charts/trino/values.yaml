@@ -305,7 +305,7 @@ tagSync:
   image:
     registry: ""                    # falls back to global.imageRegistry
     repository: kdps-tag-projector
-    tag: "0.2.1"
+    tag: "0.2.2"
     pullPolicy: IfNotPresent
   schedule: "*/5 * * * *"           # cadence; piggybacks on Atlas->tagsync's own period
   runOnInstall: true                # also run once at install/upgrade for immediate population
@@ -319,14 +319,22 @@ tagSync:
   # them; those the source no longer has stay for ever unless this is true, which treats every tag of the
   # projected catalogs as the projector's. Leave it false on a platform whose TagSync tags Trino itself.
   adoptUnmarked: false
+  # Ranger is read one service at a time, through the tag download its plugins use (image 0.2.2+), never the whole
+  # tag store, and written in batches of batchSize resources. A run that fails is not retried at once: the next
+  # scheduled one runs again; activeDeadlineSeconds ends a run that hangs.
+  rangerTimeoutSeconds: 300         # seconds Ranger has to answer one call
+  batchSize: 200                    # resources per tag import
+  activeDeadlineSeconds: 3600       # a first run writes about 80 resources a second; the next run goes on
   ranger:
     url: ""                         # Ranger admin URL; KDPS resolves from the context
     existingSecret: ""              # Secret with the tag-write account (reuse the tagsync account)
     userKey: user
     passwordKey: password
+  # The job holds the tagged resources it compares: about 6 MB per 1,000 tagged resources of the sources
+  # (measured: 146 MB for 25,000). Raise the limit for a larger tag store; the request stays small.
   resources:
-    requests: { cpu: 50m, memory: 64Mi }
-    limits:   { cpu: 250m, memory: 128Mi }
+    requests: { cpu: 50m, memory: 128Mi }
+    limits:   { cpu: 500m, memory: 1Gi }
 
 server:
   workers: 2

@@ -512,13 +512,19 @@ tagSync:
   image:
     registry: ""                    # falls back to global.imageRegistry
     repository: kdps-tag-projector
-    tag: "0.2.1"
+    tag: "0.2.2"
     pullPolicy: IfNotPresent
   schedule: "*/5 * * * *"
   # "name": the tag's own name, as Ranger TagSync's OpenMetadata source does (PII.Sensitive -> Sensitive).
   # "fqn": the full name (PII.Sensitive).
   tagName: name
   dryRun: false
+  # Ranger is read one service at a time, through the tag download its plugins use (image 0.2.2+), never the whole
+  # tag store, and written in batches of batchSize resources. A run that fails is not retried at once: the next
+  # scheduled one runs again; activeDeadlineSeconds ends a run that hangs.
+  rangerTimeoutSeconds: 300         # seconds Ranger has to answer one call
+  batchSize: 200                    # resources per tag import
+  activeDeadlineSeconds: 3600       # a first run writes about 80 resources a second; the next run goes on
   openmetadata:
     url: ""                         # default: the release's own Service, http://<fullname>:<service.port>/api
     # Secret holding the JWT of the ingestion bot. Default <fullname>-tagsync-om-token, which KDPS
@@ -533,9 +539,11 @@ tagSync:
     existingSecret: ""              # Secret with the account that imports tags; KDPS creates the release's own
     userKey: user
     passwordKey: password
+  # The job holds the tagged resources it compares: about 6 MB per 1,000 tagged resources of the Hive service
+  # (measured: 146 MB for 25,000). Raise the limit for a larger tag store; the request stays small.
   resources:
-    requests: { cpu: 50m, memory: 64Mi }
-    limits:   { cpu: 250m, memory: 192Mi }
+    requests: { cpu: 50m, memory: 128Mi }
+    limits:   { cpu: 500m, memory: 1Gi }
 
 # =============================================================================
 # openmetadata-dependencies sub-chart — Airflow-based ingestion runner.
