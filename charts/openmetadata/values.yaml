@@ -371,8 +371,11 @@ postgresql:
     # The PostgreSQL chart's NetworkPolicy. With allowExternal false, only the pods of this release reach the
     # database: the OpenMetadata pods (app.kubernetes.io/instance) and the Airflow ones (release), whose scheduler
     # reads the ingestion-bot token from it.
+    # Outgoing traffic is limited to DNS: the database calls nothing else, and clusters that forbid NetworkPolicies
+    # allowing egress to any endpoint (an admission policy) refuse the chart's default otherwise.
     networkPolicy:
       allowExternal: true
+      allowExternalEgress: false
       extraIngress:
         - ports:
             - port: 5432
@@ -690,8 +693,10 @@ dependencies:
           enabled: true
           size: 10Gi
         # With allowExternal false, only the Airflow pods of this release reach their database.
+        # Outgoing traffic is limited to DNS, for the same reason as the OpenMetadata database above.
         networkPolicy:
           allowExternal: true
+          allowExternalEgress: false
           extraIngress:
             - ports:
                 - port: 5432
