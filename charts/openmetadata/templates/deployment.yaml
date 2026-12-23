@@ -48,6 +48,10 @@ spec:
       initContainers:
         - name: wait-for-db
           image: {{ include "openmetadata.resolveImage" (dict "root" . "image" (dict "registry" "" "repository" "busybox" "tag" "1.36")) }}
+          {{- with .Values.initResources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           command:
             - sh
             - -c
@@ -65,6 +69,10 @@ spec:
               drop: ["ALL"]
         - name: wait-for-opensearch
           image: {{ include "openmetadata.resolveImage" (dict "root" . "image" (dict "registry" "" "repository" "busybox" "tag" "1.36")) }}
+          {{- with .Values.initResources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           command:
             - sh
             - -c
@@ -82,6 +90,10 @@ spec:
               drop: ["ALL"]
         - name: migrate
           image: {{ include "openmetadata.resolveImage" (dict "root" . "image" .Values.image) }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           command:
             - /bin/bash
             - -c
@@ -113,6 +125,10 @@ spec:
           # psql + pg_isready from the mirrored Bitnami PostgreSQL image, so an air-gapped
           # registry needs no docker.io access (this image used to be hardcoded to Docker Hub).
           image: {{ include "openmetadata.resolveImage" (dict "root" . "image" .Values.syncAuthConfig.image) }}
+          {{- with .Values.initResources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           command:
             - sh
             - -c
