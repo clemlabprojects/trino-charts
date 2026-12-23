@@ -1,0 +1,41 @@
+{{- /* Airflow UI. On OpenShift with route.enabled the chart emits a Route instead (route-airflow.yaml). */ -}}
+{{- if and (include "openmetadata.airflowIngress.enabled" .) (not (and .Values.route.enabled (.Capabilities.APIVersions.Has "route.openshift.io/v1"))) -}}
+{{- $host := required "airflowIngress.host is required when the OpenMetadata ingress has no host" (include "openmetadata.airflowIngress.host" .) }}
+{{- $tlsSecret := include "openmetadata.airflowIngress.tlsSecret" . }}
+{{- $className := .Values.airflowIngress.className | default .Values.ingress.className }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "openmetadata.fullname" . }}-airflow
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "openmetadata.labels" . | nindent 4 }}
+  {{- with .Values.airflowIngress.annotations }}
+  annotations:
+    {{- /* Quoted one by one: an annotation must be a string, and a value such as 600 arrives as a number. */}}
+    {{- range $name, $value := . }}
+    {{ $name }}: {{ $value | toString | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  {{- if $className }}
+  ingressClassName: {{ $className | quote }}
+  {{- end }}
+  {{- if $tlsSecret }}
+  tls:
+    - secretName: {{ $tlsSecret | quote }}
+      hosts:
+        - {{ $host | quote }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Release.Name }}-airflow-api-server
+                port:
+                  name: api-server
+{{- end }}

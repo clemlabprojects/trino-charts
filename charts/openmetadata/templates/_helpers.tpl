@@ -440,3 +440,36 @@ of the pod's memory for the heap, the rest being its file cache.
 {{- define "openmetadata.opensearchHeapConfigMap" -}}
 {{- printf "%s-opensearch-heap-%s" .release (include "openmetadata.opensearchHeap" .values) -}}
 {{- end -}}
+
+{{/*
+Airflow UI exposure (airflowIngress). The Airflow of the bundled dependencies chart only: with
+dependencies.enabled off there is no Airflow Service to route to.
+*/}}
+{{- define "openmetadata.airflowIngress.enabled" -}}
+{{- if and .Values.airflowIngress.enabled .Values.dependencies.enabled .Values.dependencies.airflow.enabled -}}true{{- end -}}
+{{- end }}
+
+{{/*
+Hostname of the Airflow UI. airflowIngress.host, else the first OpenMetadata host with "-airflow"
+added to its first label (om.example.com -> om-airflow.example.com).
+*/}}
+{{- define "openmetadata.airflowIngress.host" -}}
+{{- if .Values.airflowIngress.host -}}
+{{- .Values.airflowIngress.host -}}
+{{- else if .Values.ingress.hosts -}}
+{{- $parts := splitList "." (first .Values.ingress.hosts).host -}}
+{{- prepend (rest $parts) (printf "%s-airflow" (first $parts)) | join "." -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+TLS Secret of the Airflow UI. airflowIngress.tlsSecret, else the Secret of the OpenMetadata ingress:
+one certificate that names both hosts.
+*/}}
+{{- define "openmetadata.airflowIngress.tlsSecret" -}}
+{{- if .Values.airflowIngress.tlsSecret -}}
+{{- .Values.airflowIngress.tlsSecret -}}
+{{- else if .Values.ingress.tls -}}
+{{- (first .Values.ingress.tls).secretName -}}
+{{- end -}}
+{{- end }}

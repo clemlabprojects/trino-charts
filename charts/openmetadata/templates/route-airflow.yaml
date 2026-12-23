@@ -1,0 +1,41 @@
+{{- /* Airflow UI on OpenShift: a Route, emitted when airflowIngress.enabled AND route.enabled (ingress-airflow.yaml suppresses itself under the same condition). */ -}}
+{{- if and (include "openmetadata.airflowIngress.enabled" .) .Values.route.enabled (.Capabilities.APIVersions.Has "route.openshift.io/v1") }}
+{{- $host := required "airflowIngress.host is required when the OpenMetadata ingress has no host" (include "openmetadata.airflowIngress.host" .) }}
+{{- $tlsSecret := include "openmetadata.airflowIngress.tlsSecret" . }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "openmetadata.fullname" . }}-airflow
+  labels:
+    {{- include "openmetadata.labels" . | nindent 4 }}
+  {{- with .Values.airflowIngress.annotations }}
+  annotations:
+    {{- /* Quoted one by one: an annotation must be a string, and a value such as 600 arrives as a number. */}}
+    {{- range $name, $value := . }}
+    {{ $name }}: {{ $value | toString | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  host: {{ $host | quote }}
+  path: "/"
+  to:
+    kind: Service
+    name: {{ .Release.Name }}-airflow-api-server
+    weight: 100
+  port:
+    targetPort: api-server
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+    {{- /* Without a Secret (or before it exists) the router serves its default certificate. */}}
+    {{- if $tlsSecret }}
+    {{- $sec := lookup "v1" "Secret" .Release.Namespace $tlsSecret }}
+    {{- if $sec }}
+    certificate: |-
+      {{- index $sec.data "tls.crt" | b64dec | nindent 6 }}
+    key: |-
+      {{- index $sec.data "tls.key" | b64dec | nindent 6 }}
+    {{- end }}
+    {{- end }}
+  wildcardPolicy: None
+{{- end }}

@@ -208,6 +208,23 @@ ingress:
 route:
   enabled: true
 
+# -- Airflow UI of the bundled Airflow (dependencies.enabled), on its own hostname: an Ingress, or a
+# Route on OpenShift under the same rule as above. Replaces dependencies.airflow.ingress, which
+# renders an Ingress without host, class or TLS and never a Route.
+#   host       blank: the first OpenMetadata host with "-airflow" added to its first label
+#              (om.example.com -> om-airflow.example.com).
+#   className  blank: ingress.className.
+#   tlsSecret  blank: the Secret of ingress.tls[0], so that certificate must also name the Airflow
+#              host. Set it to serve Airflow with a certificate of its own. With neither, the Ingress
+#              is plain HTTP and the Route uses the router's default certificate.
+# Airflow is served at "/" only: another path needs Airflow's own base URL changed to match.
+airflowIngress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+  annotations: {}
+
 # NetworkPolicy. The policy always restricts INGRESS. Egress is UNRESTRICTED by default
 # (ingress-only) so the service reaches DNS + every backend on any CNI without a hand-maintained
 # allowlist — the recurring source of egress breakage. Set strictEgress=true only on clusters that
