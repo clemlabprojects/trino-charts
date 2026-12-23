@@ -162,6 +162,13 @@ resources:
     cpu: "2"
     memory: 4Gi
 
+# Java heap of the OpenMetadata server. Leave maxHeapSize empty to size the heap from the container memory limit
+# above (maxRAMPercentage), so it follows the limit; the image alone keeps a fixed 1G whatever the limit.
+# maxHeapSize is a fixed heap in Java's format (2G, 2048M).
+jvm:
+  maxHeapSize: ""
+  maxRAMPercentage: 50
+
 # The init containers that only wait or run one psql statement (wait-for-db, wait-for-opensearch, sync-auth-config,
 # and the ingestion deployment's wait-for-openmetadata). The migrate init container takes `resources` above: it is
 # the same Java process as the server. Every container of the release states its memory, so a namespace whose
@@ -476,6 +483,22 @@ opensearch:
     limits:
       cpu: "2"
       memory: 4Gi
+  # Java heap. Leave maxHeapSize empty: the heap is `percentage` of the memory limit above and follows it (half is
+  # what OpenSearch asks for, the other half being its file cache). maxHeapSize is a fixed heap in Java's format
+  # (2g, 2048m). templates/configmap-opensearch-heap.yaml writes it to config/jvm.options.d, mounted below; an
+  # -Xmx in opensearchJavaOpts would win over it.
+  jvmHeap:
+    maxHeapSize: ""
+    percentage: 50
+  opensearchJavaOpts: ""
+  extraVolumes: |
+    - name: jvm-heap
+      configMap:
+        name: {{ include "openmetadata.opensearchHeapConfigMap" (dict "release" .Release.Name "values" .Values) }}
+  extraVolumeMounts: |
+    - name: jvm-heap
+      mountPath: /usr/share/opensearch/config/jvm.options.d
+      readOnly: true
   sysctlInit:
     enabled: true          # sets vm.max_map_count=262144 using busybox init container
     imageTag: "1.36"       # matches the busybox:1.36 already mirrored in Harbor

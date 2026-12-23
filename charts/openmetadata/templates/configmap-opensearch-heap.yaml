@@ -1,0 +1,19 @@
+{{- if .Values.opensearch.enabled }}
+{{/*
+The heap of the bundled OpenSearch, read from config/jvm.options.d, which comes after the image's jvm.options
+(-Xms1g -Xmx1g). The OpenSearch chart only takes a fixed OPENSEARCH_JAVA_OPTS: this file is how the heap follows
+the memory limit. See opensearch.jvmHeap in values.yaml.
+*/}}
+{{- $heap := include "openmetadata.opensearchHeap" .Values.opensearch }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "openmetadata.opensearchHeapConfigMap" (dict "release" .Release.Name "values" .Values.opensearch) }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "openmetadata.labels" . | nindent 4 }}
+data:
+  heap.options: |
+    -Xms{{ $heap }}
+    -Xmx{{ $heap }}
+{{- end }}

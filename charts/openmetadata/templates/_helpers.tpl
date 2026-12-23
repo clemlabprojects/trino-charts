@@ -392,3 +392,51 @@ sign-in settings to the database.
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+Java heap options of the OpenMetadata server (OPENMETADATA_HEAP_OPTS). An explicit jvm.maxHeapSize is a fixed heap.
+Left empty, the heap is a share of the container memory limit (jvm.maxRAMPercentage, 50 by default), so it follows
+the limit when the limit changes. Without a memory limit nothing is set: the image keeps its own 1G.
+*/}}
+{{- define "openmetadata.heapOpts" -}}
+{{- $jvm := .Values.jvm | default dict -}}
+{{- $limit := get (get (.Values.resources | default dict) "limits" | default dict) "memory" -}}
+{{- if $jvm.maxHeapSize -}}
+-Xmx{{ $jvm.maxHeapSize }} -Xms{{ $jvm.maxHeapSize }}
+{{- else if $limit -}}
+{{- $pct := default 50 $jvm.maxRAMPercentage -}}
+-XX:MaxRAMPercentage={{ $pct }} -XX:InitialRAMPercentage={{ $pct }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Java heap of the bundled OpenSearch, as Java writes it ("2048m"). Takes the OpenSearch values (the `opensearch`
+block here, `.Values` inside the OpenSearch chart): jvmHeap.maxHeapSize when given, otherwise jvmHeap.percentage
+(50 by default) of the memory limit, otherwise the 512m the OpenSearch chart used to set. OpenSearch wants half
+of the pod's memory for the heap, the rest being its file cache.
+*/}}
+{{- define "openmetadata.opensearchHeap" -}}
+{{- $heap := .jvmHeap | default dict -}}
+{{- $limit := get (get (.resources | default dict) "limits" | default dict) "memory" | toString -}}
+{{- if $heap.maxHeapSize -}}
+{{- $heap.maxHeapSize | toString | lower -}}
+{{- else if and $limit (ne $limit "<nil>") -}}
+{{- $mi := 0.0 -}}
+{{- if hasSuffix "Gi" $limit }}{{ $mi = mulf (trimSuffix "Gi" $limit | float64) 1024.0 }}
+{{- else if hasSuffix "Mi" $limit }}{{ $mi = trimSuffix "Mi" $limit | float64 }}
+{{- else if hasSuffix "Ki" $limit }}{{ $mi = divf (trimSuffix "Ki" $limit | float64) 1024.0 }}
+{{- else if hasSuffix "G" $limit }}{{ $mi = divf (mulf (trimSuffix "G" $limit | float64) 1000000000.0) 1048576.0 }}
+{{- else if hasSuffix "M" $limit }}{{ $mi = divf (mulf (trimSuffix "M" $limit | float64) 1000000.0) 1048576.0 }}
+{{- else }}{{ $mi = divf ($limit | float64) 1048576.0 }}
+{{- end -}}
+{{- $pct := default 50 $heap.percentage | float64 -}}
+{{- printf "%dm" (divf (mulf $mi $pct) 100.0 | floor | int) -}}
+{{- else -}}
+512m
+{{- end -}}
+{{- end -}}
+
+{{/* The ConfigMap holding that heap. Its name carries the heap, so OpenSearch restarts when the heap changes. */}}
+{{- define "openmetadata.opensearchHeapConfigMap" -}}
+{{- printf "%s-opensearch-heap-%s" .release (include "openmetadata.opensearchHeap" .values) -}}
+{{- end -}}

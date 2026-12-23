@@ -211,6 +211,10 @@ spec:
             - configMapRef:
                 name: {{ include "openmetadata.configMapName" . }}
           env:
+            {{- with (include "openmetadata.heapOpts" .) }}
+            - name: OPENMETADATA_HEAP_OPTS
+              value: {{ . | quote }}
+            {{- end }}
             # ── Database password ───────────────────────────────────────────
             - name: DB_USER_PASSWORD
               valueFrom:
